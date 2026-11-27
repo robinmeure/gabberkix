@@ -4,8 +4,8 @@
   "kinds": [
     "drums"
   ],
-  "play": "https://ejtb76.github.io/gabberkix/emu/",
-  "editor": "https://ejtb76.github.io/gabberkix/render/",
+  "play": "https://robinmeure.github.io/gabberkix/emu/",
+  "editor": "https://robinmeure.github.io/gabberkix/render/",
   "image": "assets/splash.png",
   "color": "#0074FF",
   "sounds": "synthesized kick and Detroit-909 recordings"

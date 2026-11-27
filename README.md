@@ -8,9 +8,9 @@ clippers. It plays the kick from a sixteen-step sequencer, on every beat, or pit
 kicks with a randomizer, keeps sixteen presets, resamples a preset as the source of a new one, and follows or sends
 MIDI clock.
 
-- **Install:** [ejtb76.github.io/gabberkix](https://ejtb76.github.io/gabberkix/) (Chrome or Edge, FM-1 on USB); see
+- **Install:** [robinmeure.github.io/gabberkix](https://robinmeure.github.io/gabberkix/) (Chrome or Edge, FM-1 on USB); see
   [Installing](#installing)
-- **Your kicks as audio files:** [ejtb76.github.io/gabberkix/render](https://ejtb76.github.io/gabberkix/render/);
+- **Your kicks as audio files:** [robinmeure.github.io/gabberkix/render](https://robinmeure.github.io/gabberkix/render/);
   see [Rendering presets to audio files](#rendering-presets-to-audio-files)
 - **Identity:** `FM-1_818XXYYZZ` (1.0 is `FM-1_818010000`)
 - **Licence:** GPL-3.0-only (see [LICENSE](LICENSE)). The kick is synthesized. The ten sequencer drums are the MIT-licensed
@@ -23,7 +23,7 @@ MIDI clock.
 
 ## Installing
 
-1. Open **https://ejtb76.github.io/gabberkix/** in Chrome or Edge and connect the FM-1 by USB with a cable that
+1. Open **https://robinmeure.github.io/gabberkix/** in Chrome or Edge and connect the FM-1 by USB with a cable that
    carries data.
 2. Choose **Install** and follow the page. Don't unplug the FM-1 until the page says Done; if the install stops, plug
    it back in and press Install again: it carries on.
@@ -256,7 +256,7 @@ it did.
 
 ## Rendering presets to audio files
 
-The render page ([ejtb76.github.io/gabberkix/render](https://ejtb76.github.io/gabberkix/render/); `web/render` in
+The render page ([robinmeure.github.io/gabberkix/render](https://robinmeure.github.io/gabberkix/render/); `web/render` in
 this repository) turns the presets into audio files: connect the FM-1 with a USB cable,
 open the page in Chrome or Edge and press **Read from FM-1** (or open a backup file). The page shows the sixteen
 slots, each with its waveform and length; play one, download it, or download them all in one ZIP. WAV or AIFF, 24-bit
@@ -267,7 +267,7 @@ master's limiter (not the MASTER volume), sample for sample. **Save backup file*
 
 The page reads the presets as a backup over USB (fm1-base's backup, `backup = true` in `app/fm1.toml`): while it does,
 the FM-1 plays on, and SAVE waits a moment (NOT SAVED BACKUP). A restore (the site's
-[backup page](https://ejtb76.github.io/gabberkix/backup/), or fm1-base's `tools/fm1_backup.py`) replaces all sixteen
+[backup page](https://robinmeure.github.io/gabberkix/backup/), or fm1-base's `tools/fm1_backup.py`) replaces all sixteen
 presets, after a question on the FM-1's screen.
 
 Build it with `sh tools/build_web.sh` (zig as the compiler: `pip install ziglang`): `build/web/render/index.html`, one

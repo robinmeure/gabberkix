@@ -12,7 +12,7 @@ The first release: a hardcore kick designer for the M-VAVE FM-1.
 - **Playing:** PLAY on every beat (60–300 BPM), the keys pitched, MIDI notes in, TRANSPOSE ±12 (ALGO).
 - **MIDI:** clock in (followed) and out, Start/Stop, everything passed on; USB, the TRS jack, Bluetooth MIDI, and the
   connections page (SEL + REC) for Bluetooth MIDI devices and the USB port as host.
-- **The render page** ([ejtb76.github.io/gabberkix/render](https://ejtb76.github.io/gabberkix/render/)): the presets
+- **The render page** ([robinmeure.github.io/gabberkix/render](https://robinmeure.github.io/gabberkix/render/)): the presets
   read over USB and rendered by the firmware's own engine to WAV or AIFF, one by one or all in a ZIP; and a backup
   of the presets.
 

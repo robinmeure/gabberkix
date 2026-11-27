@@ -15,10 +15,10 @@ put M-VAVE's own firmware back.
 - [Install](install/) it from Chrome or Edge, with the FM-1 connected by USB.
 - [Render your presets](render/) to WAV or AIFF files: one by one, or all sixteen in a ZIP.
 - [Back up and restore](backup/) your presets.
-- The [README](https://github.com/ejtb76/gabberkix#readme) explains the pages, the controls, the presets and MIDI.
+- The [README](https://github.com/robinmeure/gabberkix#readme) explains the pages, the controls, the presets and MIDI.
 - [Download {{PKG}}](firmware/{{PKG}}) to use the command-line installer: `python3 base/tools/fm1_install.py {{PKG}}`.
 - [Detroit-909 sample licence](firmware/Detroit-909-MIT.txt) accompanies the included recordings.
-- The [source](https://github.com/ejtb76/gabberkix) is under GPL-3.0. It's built on fm1-base and felucca-bsp, which
+- The [source](https://github.com/robinmeure/gabberkix) is under GPL-3.0. It's built on fm1-base and felucca-bsp, which
   come from Felucca by Leo Kuroshita, Hügelton Instruments. The kick is synthesized; the other drum voices are
   ten licensed Detroit-909 recordings.
 
