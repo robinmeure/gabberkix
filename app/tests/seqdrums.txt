@@ -1,0 +1,23 @@
+# The drums on the sequencer: the Detroit-909 voices are tracks 1..10 (SNARE is a black key, b1). A black key picks the
+# track the white keys edit; playing, a step's drums hit as its kick does. Here SNARE on steps 1 and 3 of 1A (the kick
+# on every beat): at 160 BPM, a loop is 1.5 s, and the hits are at 0, 0.19 s, then the same again at 1.5 s.
+master 4096
+wait 300
+tap SEQ
+expect screen 2
+expect drums 0
+tapkey b1
+expect seqtrk 1
+tapkey w0
+tapkey w2
+tapkey b0
+expect seqtrk 0
+expect seqon 4369
+tap PLAY
+expect playing 1
+wait 1000
+expect drums 2
+wait 1000
+expect drums 4
+tap PLAY
+expect playing 0

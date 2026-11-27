@@ -1,0 +1,67 @@
+{
+  "repository": "https://github.com/mdolancode/Detroit-909",
+  "revision": "15891f6a116b26bd7e65c647443d6188e2687c93",
+  "license": "MIT",
+  "files": {
+    "LICENSE": {
+      "sha256": "e30f895cfc87714699c072bc10bb250d40432bf58271054df4df3c7b030387e6",
+      "bytes": 1070,
+      "path": "LICENSE"
+    },
+    "BASS DRUM.wav": {
+      "sha256": "b5ea55292b4315eccae98c9bdc553dc83dfa671903b6183ce506b735b7bdee5d",
+      "bytes": 266040,
+      "path": "Detroit 909/Detroit 909 Sounds/BASS DRUM.wav"
+    },
+    "SNARE DRUM.wav": {
+      "sha256": "b3cd188519e562071ac6dad0437c2beae5cfe766758e6a87d51cb45f4ebce4ba",
+      "bytes": 266040,
+      "path": "Detroit 909/Detroit 909 Sounds/SNARE DRUM.wav"
+    },
+    "LOW TOM.wav": {
+      "sha256": "4f13884c8b014391f8d5ddf8d44aac8635799c4963ebfd6ac8a7bb12903eb820",
+      "bytes": 266040,
+      "path": "Detroit 909/Detroit 909 Sounds/LOW TOM.wav"
+    },
+    "MID TOM.wav": {
+      "sha256": "d4ca625aabc9de4aecab58bf501a773a4bd82c5a4f0a00296a1b4fd6130e7c10",
+      "bytes": 266040,
+      "path": "Detroit 909/Detroit 909 Sounds/MID TOM.wav"
+    },
+    "HI TOM.wav": {
+      "sha256": "26cb1099c7b397a22d34ada6f50ef7f679c1a75fd361b322dd3d52df0a740ca5",
+      "bytes": 266040,
+      "path": "Detroit 909/Detroit 909 Sounds/HI TOM.wav"
+    },
+    "RIM.wav": {
+      "sha256": "d6bcb8f18483c1843db78ab43e83da686558b3c9952c1bc8d4895ed2fed3a5f0",
+      "bytes": 266040,
+      "path": "Detroit 909/Detroit 909 Sounds/RIM.wav"
+    },
+    "CLAP.wav": {
+      "sha256": "e2e402b3c2c3486d54a038c0def810020d7e6451cbcb155f4396464cf5520c66",
+      "bytes": 266040,
+      "path": "Detroit 909/Detroit 909 Sounds/CLAP.wav"
+    },
+    "CLOSED HAT.wav": {
+      "sha256": "71e5acbf4063b2a821a0a795cd5413be41caecd620702f2f5c20b89318f1e898",
+      "bytes": 266040,
+      "path": "Detroit 909/Detroit 909 Sounds/CLOSED HAT.wav"
+    },
+    "OPEN HAT.wav": {
+      "sha256": "159e73afc5422bcac5ff5c3c4bb70f144de87c3efda39def9552fccb618df395",
+      "bytes": 266040,
+      "path": "Detroit 909/Detroit 909 Sounds/OPEN HAT.wav"
+    },
+    "CRASH.wav": {
+      "sha256": "4bba092e70c1821f8118fd2522fa78515a553794a2fe487ca6e1ee44cdbd604c",
+      "bytes": 266040,
+      "path": "Detroit 909/Detroit 909 Sounds/CRASH.wav"
+    },
+    "RIDE.wav": {
+      "sha256": "2f61ff0bae11117900445618d4278728287ca3bb326be5577addabbe27e6de76",
+      "bytes": 266040,
+      "path": "Detroit 909/Detroit 909 Sounds/RIDE.wav"
+    }
+  }
+}

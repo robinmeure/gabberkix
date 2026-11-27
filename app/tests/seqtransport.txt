@@ -1,0 +1,40 @@
+# Fresh Start clears a delayed step; simultaneous hats use closed-hat priority.
+master 4096
+wait 300
+turn PRESET -100 15
+expect tempo 60
+tap SEQ
+press SEL
+turn K4 1
+release SEL
+tapkey b1
+tapkey w1
+turn K3 12
+expect seqshuf 12
+tap PLAY
+wait 180
+expect drums 0
+midi FA 00 00
+wait 180
+expect drums 0
+midi F8 00 00
+wait 20
+expect drums 0
+midi FC 00 00
+wait 30
+# Both hats on the delayed step: OH fires first so CH is the final, choking hit.
+press SEL
+turn K4 1
+release SEL
+tapkey b7
+tapkey w1
+tapkey b8
+tapkey w1
+tap PLAY
+wait 430
+expect drums 2
+expect drumlast 7
+panic
+wait 20
+expect drumsound 0
+tap PLAY

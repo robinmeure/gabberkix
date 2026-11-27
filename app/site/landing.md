@@ -3,7 +3,8 @@
 GABBERKIX turns the M-VAVE FM-1 into a hardcore kick designer. A kick in three layers: a synthesized 909 through two
 rounds of EQ and distortion for character, a punch for the attack and a sub for the low end, pressed into one kick by
 groups driven hard into clippers. Throw random gabber kicks, shape every stage, keep sixteen presets, resample one
-into a new kick, play it on every beat or pitched from the keys, and follow or send MIDI clock.
+into a new kick, play it on every beat or pitched from the keys, program a sixteen-step pattern for it on a TR-style
+sequencer screen, and follow or send MIDI clock.
 
 ![GABBERKIX's 909 page: the sweep, the hold and the decay above, the kick's first second below](img/screen.png "GABBERKIX on the FM-1's screen")
 
@@ -16,7 +17,9 @@ put M-VAVE's own firmware back.
 - [Back up and restore](backup/) your presets.
 - The [README](https://github.com/ejtb76/gabberkix#readme) explains the pages, the controls, the presets and MIDI.
 - [Download {{PKG}}](firmware/{{PKG}}) to use the command-line installer: `python3 base/tools/fm1_install.py {{PKG}}`.
+- [Detroit-909 sample licence](firmware/Detroit-909-MIT.txt) accompanies the included recordings.
 - The [source](https://github.com/ejtb76/gabberkix) is under GPL-3.0. It's built on fm1-base and felucca-bsp, which
-  come from Felucca by Leo Kuroshita, Hügelton Instruments. Every sound is synthesized.
+  come from Felucca by Leo Kuroshita, Hügelton Instruments. The kick is synthesized; the other drum voices are
+  ten licensed Detroit-909 recordings.
 
 M-VAVE and FM-1 are trademarks of their owners. GABBERKIX is not affiliated with M-VAVE.

@@ -1,0 +1,18 @@
+# Accented snare plus low tom must be limited on the complete output bus.
+master 4096
+wait 300
+tap SEQ
+tapkey b1
+tapkey w0
+tapkey b2
+tapkey w0
+turn K4 6
+key w0 down
+turn K3 1
+key w0 up
+peakreset
+tap PLAY
+wait 700
+tap PLAY
+expect peak_db_min -6
+expect peak_db_max -0.3

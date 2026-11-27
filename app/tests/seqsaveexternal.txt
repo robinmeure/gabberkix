@@ -1,0 +1,16 @@
+# A published external Start gets audio priority before the debounce reaches flash.
+master 4096
+wait 300
+tap SEQ
+tapkey w1
+wait 1900
+midi FA 00 00
+wait 200
+expect store_tries 0
+panic
+midi FA 00 00
+midi F8 00 00
+panic
+wait 100
+expect playing 0
+expect kicks 0

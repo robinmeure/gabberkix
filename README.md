@@ -4,15 +4,18 @@ A hardcore kick designer for the M-VAVE FM-1, by Presethead.
 
 GABBERKIX builds a kick in three layers: a midbody for character (a synthesized 909 through two rounds of EQ and
 distortion), a punch for the attack, and a sub for the low end, pressed into one kick by groups driven hard into
-clippers. It plays the kick on every beat or pitched from the keys and MIDI, throws new kicks with a randomizer, keeps
-sixteen presets, resamples a preset as the source of a new one, and follows or sends MIDI clock.
+clippers. It plays the kick from a sixteen-step sequencer, on every beat, or pitched from the keys and MIDI, throws new
+kicks with a randomizer, keeps sixteen presets, resamples a preset as the source of a new one, and follows or sends
+MIDI clock.
 
 - **Install:** [ejtb76.github.io/gabberkix](https://ejtb76.github.io/gabberkix/) (Chrome or Edge, FM-1 on USB); see
   [Installing](#installing)
 - **Your kicks as audio files:** [ejtb76.github.io/gabberkix/render](https://ejtb76.github.io/gabberkix/render/);
   see [Rendering presets to audio files](#rendering-presets-to-audio-files)
 - **Identity:** `FM-1_818XXYYZZ` (1.0 is `FM-1_818010000`)
-- **Licence:** GPL-3.0-only (see [LICENSE](LICENSE)). Every sound is synthesized: no samples.
+- **Licence:** GPL-3.0-only (see [LICENSE](LICENSE)). The kick is synthesized. The ten sequencer drums are the MIT-licensed
+  Detroit-909 recordings by Matthew Dolan (see [app/drums/assets/detroit-909](app/drums/assets/detroit-909)); TR-909 is
+  Roland's trademark, and this is not affiliated with or endorsed by Roland.
 - **Built on:** [fm1-base](https://github.com/charlesvestal/fm1-base) and felucca-bsp, from Felucca by Leo Kuroshita
   (Hügelton Instruments). Its installer can always put M-VAVE's own firmware back.
 - **Both flash chips:** runs, saves and updates on the original FM-1 (Puya P25Q80 flash) and on the newer units
@@ -126,7 +129,8 @@ screen are computed from the same coefficients the sound uses (`tools/chain_test
 | **EDIT** | The EQ page; again: the next band |
 | **FX** | D1; again: D2, and back |
 | **ENV** | PNCH; again: P.EQ, and back |
-| **SEQ** | GRP.A; again: its next band |
+| **SEQ** | The step sequencer (below); again: back to the page you were on |
+| **SEL** held + **SEQ** | GRP.A; again: its next band |
 | **OCT−** | SUB |
 | **OCT+** | TOTAL; again: its next band |
 | **REC** | PERF; again: ENV, and back |
@@ -141,8 +145,8 @@ screen are computed from the same coefficients the sound uses (`tools/chain_test
 | **SEL** held + **K1–K4** | The second row |
 | **PRESETS** | Tempo, 60–300 BPM (160 at first; kept over a power-off) |
 | **ALGO** | TRANSPOSE: PLAY's kick and the keys, -12 to +12 semitones (MIDI's notes keep their pitch); shown left of the tempo |
-| **PLAY** | A kick on every beat, at the root; again to stop |
-| **Keys** | A kick at the key's pitch: the middle G (G4) is the root, the low G an octave down, the top G an octave up |
+| **PLAY** | Play the pattern (at first a kick on every beat); again to stop |
+| **Keys** | A kick at the key's pitch: the middle G (G4) is the root, the low G an octave down, the top G an octave up. On the sequencer's screen the white keys are the steps instead |
 | **MIDI in** | Note on (USB, TRS, Bluetooth), on the channel set on the connections page (ALL: any): a kick at the note's pitch, note 67 (G4) the root, other octaves folded into an octave down or up; clock, Start, Continue, Stop followed |
 | **MASTER** | Volume |
 
@@ -177,15 +181,57 @@ out, a playhead runs through the 909 and ENV pictures as the kick sounds, a mete
 level (after the limiter, -48 to 0 dBFS, falling 30 dB a second), and PLAY and the key PLAY's kick is on light for a
 moment.
 
+## The sequencer
+
+**SEQ** opens the step sequencer on a screen of its own, laid out as on Roland's TR-8S and TR-6S: the sixteen white keys
+are the sixteen steps, left to right, and they show the pattern themselves. The eleven black keys pick the track the
+white keys edit: BD (the kick, the black key on the left), then SD, LT, MT, HT, RS, CP, CH, OH, CC and RC, the Detroit-909
+drums (see below). The selected track's black key is lit. The screen keeps a short strip under the panel for what a key
+cannot show: the track's name, the step's level (amber when accented) and pitch (the kick's). The rest of the screen is
+left empty.
+
+- **The tracks**: BD is the synthesised kick. The other ten are the Detroit-909 voices, which play their sample at its
+  own pitch and level. A step's accent (**K4**) applies to every track; a step's input-level and pitch locks are the kick's.
+  A closed hat chokes an open one. A track's steps are kept with the pattern, so the existing 1A is still a kick on every beat.
+
+- **A step**: tap its key to turn it on or off. A key is lit when its step is on (steps past the last one stay dark),
+  lit while you hold it, and dips under the playhead while **PLAY** is on: a lit key goes dim as the playhead crosses
+  it, and a key that is off glows faintly.
+- **A step's locks**: hold its key and turn **K1** (its pitch, -12 to +12 semitones; the kick sounds as you turn),
+  **K2** (its input level, in dB, before the kick's distortion) or **K3** (its accent, on or off). A step whose key
+  you turned a knob on keeps its on or off
+  state when you let go.
+- **The pattern**: eight patterns, each with a variation A and a variation B. With no step held, **K1** chooses the
+  pattern, **K2** the variation, **K3** the shuffle (50 % straight, up to 75 %: each odd step a little late) and **K4**
+  how loud an accented step is (in dB). A pattern or variation chosen while playing is taken at the end of the loop,
+  and the screen shows NOW 1A > 2B until it is.
+- **With SEL held**: **K1** sets the last step (1 to 16; the loop is cut there), **K2** chains A and B (the loop
+  plays A, then B, and round again), **K3** turned up copies the variation shown over the other, **K4** turned up
+  clears it.
+- **SAVE on this screen** opens the pattern actions. **K1** chooses **DUPLICATE** or **RESTORE 1**, **K2** chooses the
+  duplicate's destination, and a second SAVE tap confirms. Press SEQ again to cancel. Duplicate copies the complete
+  pattern (A, B, all tracks and controls) before selecting the copy for editing. Restore replaces only pattern 1.
+  A destination that is currently playing must be stopped first. **SAVE + white key** still saves a kick preset.
+- **Tempo and sync** are the same as for the beat: PRESETS sets the tempo, and an outside clock moves the steps. A step
+  is a sixteenth: six pulses of the 24 in a beat.
+
+The patterns are kept in the FM-1's flash, outside the firmware and apart from the presets (so they survive a restart
+and an update, and loading a preset leaves the pattern alone). Editing changes the selected slot immediately in RAM,
+then autosaves it two seconds after the last edit, once GABBERKIX is quiet: stopped, with no kick or sample tail.
+`UNSAVED` means an edit is not yet committed; power down only after `SAVED`. A failed flash write remains pending and
+is retried. They are not in the backup file. The first pattern, 1A, starts as a kick on every beat, and an existing
+saved bank always wins over that firmware default.
+
 ## MIDI and sync
 
 GABBERKIX follows MIDI clock and sends it, as Amenity and FMLarynx do (the same clock follower):
 
-- **An outside clock** (USB, the TRS jack or Bluetooth): Start arms it, the first pulse is beat 1, a kick on every
-  24th pulse; Continue goes on, Stop stops. The pulses come in stamped with the time they arrived (Bluetooth's at its
-  sender's time) and a delay-locked loop turns them into a smooth time line, on which each kick is placed to the
-  sample: USB's frames, a DAW's buffers and Bluetooth's bunching do not reach the beat. The header shows EXT and the
-  tempo found, to 0.1 BPM. Half a second without pulses (and no Stop): GABBERKIX plays on at that tempo.
+- **An outside clock** (USB, the TRS jack or Bluetooth): Start arms it, the first pulse is beat 1 and the pattern steps
+  on every 6th pulse (a kick on every 24th in the first pattern); Continue goes on, Stop stops. The pulses come in
+  stamped with the time they arrived (Bluetooth's at its sender's time) and a delay-locked loop turns them into a
+  smooth time line, on which each kick is placed to the sample: USB's frames, a DAW's buffers and Bluetooth's bunching
+  do not reach the beat. The header shows EXT and the tempo found, to 0.1 BPM. Half a second without pulses (and no
+  Stop): GABBERKIX plays on at that tempo.
 - **Its own clock**: PLAY sends Start, 24 pulses a beat and Stop to USB and Bluetooth, each at the moment it is heard,
   so another FM-1 or a DAW follows the sound.
 - **THRU**: everything that comes in (but SysEx) goes on at once to the other outputs, never back where it came from.
@@ -240,7 +286,7 @@ In WSL or on Linux, with the JieLi toolchain in `~/.jieli/toolchain` (see fm1-ba
 ```
 git submodule update --init --recursive
 sh build.sh                     # app/build/gabberkix.fwsc
-sh tests/run_tests.sh           # the offline render's checks, the chain's, and the host simulator's scripts
+sh tests/run_tests.sh           # the render's, the chain's and the sequencer's checks, and the simulator's scripts
 ```
 
 `tools/build_render.sh` builds `build/kick_render`, the offline render: one kick from the firmware's own engine to a

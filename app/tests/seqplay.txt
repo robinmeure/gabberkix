@@ -1,0 +1,67 @@
+# The sequencer playing (160 BPM: a step is 93.75 ms, a loop 1.5 s). Pattern 1A has a kick on every beat; a pattern or
+# variation chosen is taken at the end of the loop; chained, A and B follow each other; the last step cuts the loop.
+master 4096
+wait 300
+expect kicks 0
+expect seqpos -1
+tap SEQ
+tap PLAY
+expect playing 1
+wait 100
+expect seqpat 0
+# the playhead on the keys: the step it is on drops to the mid level (here step 1, off: a glow, the kicks' keys lit)
+expect seqpos 1
+expect seqmid 2
+expect seqlit 4369
+# pattern 2 (empty) chosen: not yet, the loop is 1.5 s; then taken, and 1A's four kicks were all there were
+turn K1 1
+expect selpat 1
+expect seqpat 0
+wait 3500
+expect seqpat 1
+expect kicks 4
+tap PLAY
+expect playing 0
+# the last step: 4 steps, a loop of 375 ms, the playhead never past the 4th
+press SEL
+turn K1 -12
+release SEL
+expect seqlast 4
+tap PLAY
+wait 130
+expect seqpos <4
+wait 130
+expect seqpos <4
+wait 130
+expect seqpos <4
+wait 130
+expect seqpos <4
+wait 130
+expect seqpos <4
+wait 130
+expect seqpos <4
+wait 130
+expect seqpos <4
+wait 130
+expect seqpos <4
+tap PLAY
+expect playing 0
+press SEL
+turn K1 12
+release SEL
+expect seqlast 16
+# chained: A for a loop, then B, then A again
+press SEL
+turn K2 1
+release SEL
+expect seqchain 1
+tap PLAY
+wait 800
+expect seqvar 0
+wait 1000
+expect seqvar 1
+shot playing.png
+wait 1500
+expect seqvar 0
+tap PLAY
+expect playing 0

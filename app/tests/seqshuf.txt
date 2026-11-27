@@ -1,0 +1,42 @@
+# The sequencer's timing and pitch, at 60 BPM (a step is 250 ms). Step 2 alone: its kick 250 ms in, and with the shuffle
+# at its most (12) a half step later, 375 ms. A step's pitch locked: the kick plays at it.
+master 4096
+wait 300
+turn PRESET -100 15
+expect tempo 60
+tap SEQ
+press SEL
+turn K4 1
+release SEL
+tapkey w1
+expect seqon 2
+expect kicks 0
+tap PLAY
+wait 280
+expect kicks 1
+tap PLAY
+expect playing 0
+turn K3 12
+expect seqshuf 12
+tap PLAY
+wait 280
+expect kicks 1
+wait 150
+expect kicks 2
+tap PLAY
+expect playing 0
+# the pitch: +3 on step 2 (heard as turned), then another pitch played, then the sequencer's
+key w1 down
+wait 50
+turn K1 3
+key w1 up
+wait 50
+expect stune1 3
+midi 90 43 64
+wait 400
+expect semis 0
+tap PLAY
+wait 450
+expect semis 3
+tap PLAY
+expect playing 0

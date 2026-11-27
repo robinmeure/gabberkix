@@ -1,0 +1,59 @@
+# Pattern storage: a failed write keeps the edit and retries; duplicate/restore never alter kick presets.
+master 4096
+wait 300
+tap SEQ
+flash_fail 1
+tapkey w1
+expect patdirty 1
+expect patfailed 0
+wait 2600
+expect patdirty 1
+expect patfailed 1
+flash_fail 0
+wait 1200
+expect patdirty 0
+expect patfailed 0
+expect pat_saves 1
+reboot
+wait 300
+expect screen 2
+expect seqon 4371
+# Bare SAVE starts DUPLICATE, K2 picks the destination and SAVE commits it.
+press SAVE
+expect savepending 1
+release SAVE
+wait 50
+expect savepending 0
+expect screen 2
+expect seqaction 1
+expect seqdest 1
+turn K2 -1
+expect seqdest 0
+press SAVE
+release SAVE
+expect seqactionerr 1
+turn K2 2
+expect seqdest 2
+expect seqactionerr 0
+press SAVE
+release SAVE
+expect seqaction 0
+expect selpat 2
+expect seqon 4371
+wait 2600
+# Restore factory 1 without touching the duplicate in 3.
+turn K1 -2
+press SAVE
+release SAVE
+turn K1 1
+expect seqaction 2
+tap SAVE
+expect selpat 0
+expect seqon 4369
+turn K1 2
+expect seqon 4371
+reboot
+wait 300
+expect screen 2
+turn K1 2
+expect seqon 4371

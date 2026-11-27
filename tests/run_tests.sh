@@ -3,6 +3,7 @@
 # GABBERKIX's tests (in WSL or on Linux):
 #   - the offline render (tools/kick_render.c): the kick's pitch, at the root and an octave either way
 #   - the midbody chain (tools/chain_test.c): the curves against the sound, the extremes, the distortion
+#   - the step sequencer's logic (tools/seq_test.c): steps, last step, chaining, queued changes, locks, shuffle, the store
 #   - the host simulator runs every script in app/tests/; a script fails on a FAIL line or a non-zero exit
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,6 +24,8 @@ check render-tune 0 TUNE=5 --expect-hz 65.41
 check render-gabber 0 GAIN3=18 Q3=400 DRIVE1=18 GAIN2.2=20 Q2.2=600 DRIVE2=24 LEVEL=-6
 if build/chain_test >"$OUT/chain.log" 2>&1; then echo "ok    chain"; else
     echo "FAIL  chain"; grep FAIL "$OUT/chain.log"; fails=$((fails + 1)); fi
+if build/seq_test >"$OUT/seq_test.log" 2>&1; then echo "ok    seq-logic"; else
+    echo "FAIL  seq-logic"; grep FAIL "$OUT/seq_test.log"; fails=$((fails + 1)); fi
 sh build.sh --host >"$OUT/host-build.log" 2>&1 || { cat "$OUT/host-build.log"; exit 1; }
 for t in app/tests/*.txt; do
     name="$(basename "$t" .txt)"

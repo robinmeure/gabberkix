@@ -33,6 +33,7 @@
  *   kick_params_default(p)               a new kick: the EQs flat, a classic gabber kick from the distortions
  *   kick_cook(p, c)                      parameters -> coefficients (main loop; a few exp2s and tans)
  *   kick_trigger(e, c, semis)            a kick at the root + semis (audio side); the old one fades out
+ *   kick_trigger_vel(e, c, semis, vel)   the same, vel times as loud into the chain (kick_kit_trigger_vel: the whole kick)
  *   kick_render(e, c, out, n)            n mono samples, written (audio side); the chain follows c at once
  *   kick_kit_*                           the whole kick: the midbody, the punch and group A (the app's)
  *   kick_render_one(c, semis, out, max)  one whole kick from silence, offline; returns its length in samples
@@ -256,11 +257,14 @@ typedef struct {
 
 void kick_kit_reset(kick_kit_t *k);
 void kick_kit_trigger(kick_kit_t *k, const kick_coefs_t *c, int semis);
+void kick_kit_trigger_vel(kick_kit_t *k, const kick_coefs_t *c, int semis, float vel);   /* vel: a linear gain into
+                                                                                          * the chain (1: as above) */
 void kick_kit_render(kick_kit_t *k, const kick_coefs_t *c, float *out, uint32_t n);
 int kick_kit_sounding(const kick_kit_t *k);
 
 void kick_engine_reset(kick_engine_t *e);
 void kick_trigger(kick_engine_t *e, const kick_coefs_t *c, int semis);
+void kick_trigger_vel(kick_engine_t *e, const kick_coefs_t *c, int semis, float vel);
 void kick_render(kick_engine_t *e, const kick_coefs_t *c, float *out, uint32_t n);
 uint32_t kick_render_one(const kick_coefs_t *c, int semis, float *out, uint32_t max);
 int kick_sounding(const kick_engine_t *e);

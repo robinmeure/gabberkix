@@ -540,7 +540,7 @@ void kick_engine_reset(kick_engine_t *e)
     chain_reset(&e->ch);
 }
 
-static void voice_start(kick_voice_t *v, const kick_coefs_t *c, int semis)
+static void voice_start(kick_voice_t *v, const kick_coefs_t *c, int semis, float vel)
 {
     float r, top;
     r = fm_exp2f((float)semis / 12.0f);
@@ -557,7 +557,7 @@ static void voice_start(kick_voice_t *v, const kick_coefs_t *c, int semis)
     v->sweep_k = c->sweep_k;
     v->click_env = 1.0f;
     v->click = c->click;
-    v->level = c->level;
+    v->level = c->level * vel;           /* (vel is before the chain: a harder hit drives the distortions harder) */
     v->noise = 0x12345678u;              /* the same click every time: a kick is a kick */
     v->noise2 = 0x9E3779B9u;             /* (and the same body noise) */
     v->body_noise = c->noise;
@@ -575,7 +575,7 @@ static void voice_start(kick_voice_t *v, const kick_coefs_t *c, int semis)
     v->on = 1;
 }
 
-void kick_trigger(kick_engine_t *e, const kick_coefs_t *c, int semis)
+void kick_trigger_vel(kick_engine_t *e, const kick_coefs_t *c, int semis, float vel)
 {
     kick_voice_t *old = &e->v[e->cur];
     if (semis < -24)
@@ -585,8 +585,13 @@ void kick_trigger(kick_engine_t *e, const kick_coefs_t *c, int semis)
     if (old->on && old->fade >= 1.0f)    /* the sounding kick fades out under the new one */
         old->fade = 0.999f;
     e->cur ^= 1u;
-    voice_start(&e->v[e->cur], c, semis);
+    voice_start(&e->v[e->cur], c, semis, vel);
     e->ch.quiet = 0;                     /* (the filters keep ringing under the new kick) */
+}
+
+void kick_trigger(kick_engine_t *e, const kick_coefs_t *c, int semis)
+{
+    kick_trigger_vel(e, c, semis, 1.0f);
 }
 
 static void voice_render(kick_voice_t *v, float *out, uint32_t n)
@@ -788,13 +793,13 @@ void kick_kit_reset(kick_kit_t *k)
     k->tap = KT_ALL;
 }
 
-void kick_kit_trigger(kick_kit_t *k, const kick_coefs_t *c, int semis)
+void kick_kit_trigger_vel(kick_kit_t *k, const kick_coefs_t *c, int semis, float vel)
 {
-    kick_trigger(&k->mid, c, semis);
+    kick_trigger_vel(&k->mid, c, semis, vel);
     if (c->p_on) {                       /* the punch: its source from the start, the gate open */
         const kick_coefs_t *src = c->p_src ? (const kick_coefs_t *)c->p_src : c;
         kick_engine_reset(&k->punch);
-        kick_trigger(&k->punch, src, semis + c->p_tune);
+        kick_trigger_vel(&k->punch, src, semis + c->p_tune, vel);
         k->gate = 1.0f;
         k->gate_hold = c->p_hold;
         k->p_quiet = 0;
@@ -803,6 +808,11 @@ void kick_kit_trigger(kick_kit_t *k, const kick_coefs_t *c, int semis)
     k->t = 0;                            /* ENV from the top */
     k->s_hold = c->s_hold;
     k->quiet = 0;
+}
+
+void kick_kit_trigger(kick_kit_t *k, const kick_coefs_t *c, int semis)
+{
+    kick_kit_trigger_vel(k, c, semis, 1.0f);
 }
 
 int kick_kit_sounding(const kick_kit_t *k)

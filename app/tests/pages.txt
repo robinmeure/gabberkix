@@ -120,8 +120,10 @@ wait 800
 shot peq.png
 tap ENV
 expect page 7
-# SEQ: GRP.A; band 1 down; SEL: PUSH up, SOFT; SEQ again: band 2
+# SEL + SEQ: GRP.A; band 1 down; SEL: PUSH up, SOFT; SEL + SEQ again: band 2 (SEQ alone is the sequencer: seq.txt)
+press SEL
 tap SEQ
+release SEL
 expect page 9
 turn K2 -6
 expect p66 -6
@@ -131,7 +133,9 @@ turn K2 1
 release SEL
 expect p77 18
 expect p78 2
+press SEL
 tap SEQ
+release SEL
 wait 800
 shot groupa.png
 # OCT-: SUB (split at 120 Hz on a new kick); lower, the sub up 3 dB, a short envelope; OCT+: TOTAL; band 1 down;

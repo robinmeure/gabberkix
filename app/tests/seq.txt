@@ -1,0 +1,133 @@
+# The sequencer's screen: SEQ opens it (SEL + SEQ is GRP.A); the white keys are the steps (lit when on), tapped on or off; held, K1..K3
+# turn the step's pitch, level and accent; K1..K4 choose the pattern, variation, shuffle and the accent's size; with SEL
+# held K1 is the last step, K2 chains A and B, K3 (up) copies the variation over the other, K4 (up) clears it. The edits
+# are kept: saved a moment after the last, when stopped. (what it plays: seqplay.txt, seqshuf.txt)
+# seqon: the kick's steps, a bit each (1A starts with a kick on every beat: 0x1111 = 4369)
+master 4096
+wait 300
+expect screen 0
+tap SEQ
+expect screen 2
+shot seq.png
+# SEQ again: the page it left; SEL + SEQ: group A (page 9); and the sequencer again
+tap SEQ
+expect screen 0
+expect page 1
+press SEL
+tap SEQ
+release SEL
+expect screen 0
+expect page 9
+tap SEQ
+expect screen 2
+expect seqon 4369
+expect seqlast 16
+expect seqshuf 0
+expect seqaccdb 6
+expect seqhold -1
+# the keys show the steps: lit where a step is on (stopped: no playhead, nothing at the mid level)
+expect seqlit 4369
+expect seqmid 0
+# a step: a white key toggles it, on its release; a black key picks the track (BD first, then SD...), with its own steps
+tapkey w1
+expect seqon 4371
+expect seqlit 4371
+tapkey w1
+expect seqon 4369
+tapkey b0
+expect seqtrk 0
+expect seqon 4369
+# SNARE (b1): no steps of its own yet; its step 3 on, and the kick's steps not lit; back to BD
+tapkey b1
+expect seqtrk 1
+expect seqon 0
+expect seqlit 0
+tapkey w2
+expect seqon 4
+expect seqlit 4
+tapkey b0
+expect seqtrk 0
+expect seqon 4369
+expect seqlit 4369
+# held: K1 the step's pitch, K2 its level, K3 its accent; letting go does not toggle it
+key w2 down
+wait 50
+expect seqhold 2
+expect seqlit 4373
+shot held.png
+turn K1 3
+turn K2 -2
+turn K3 1
+key w2 up
+wait 50
+expect seqhold -1
+expect seqon 4369
+expect stune2 3
+expect slvl2 -2
+expect seqacc 4
+# the others: shuffle, the accent's size, the pattern, the variation
+turn K3 5
+expect seqshuf 5
+turn K3 -5
+expect seqshuf 0
+turn K4 3
+expect seqaccdb 9
+turn K4 -3
+expect seqaccdb 6
+turn K1 1
+expect selpat 1
+expect seqon 0
+turn K1 -1
+expect selpat 0
+expect seqon 4369
+# SEL: K3 up copies A over B; K4 up clears B
+press SEL
+turn K3 1
+release SEL
+turn K2 1
+expect selvar 1
+expect seqon 4369
+expect seqacc 4
+expect stune2 3
+press SEL
+turn K4 1
+release SEL
+expect seqon 0
+expect seqacc 0
+expect stune2 0
+turn K2 -1
+expect selvar 0
+expect seqon 4369
+# SEL: K1 the last step, K2 chain
+press SEL
+turn K1 -4
+expect seqlast 12
+turn K2 1
+expect seqchain 1
+turn K2 -1
+expect seqchain 0
+turn K1 4
+release SEL
+expect seqlast 16
+# a shorter loop: the steps past the last are dark
+press SEL
+turn K1 -4
+release SEL
+expect seqlast 12
+expect seqlit 273
+press SEL
+turn K1 4
+release SEL
+expect seqlast 16
+expect seqlit 4369
+# kept: saved once the edits have rested, and there again after a restart
+expect pat_saves 0
+wait 2600
+expect pat_saves 1
+reboot
+wait 300
+expect seqon 4369
+expect stune2 3
+expect slvl2 -2
+expect seqacc 4
+expect seqlast 16

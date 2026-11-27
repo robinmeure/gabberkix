@@ -1,0 +1,12 @@
+# A pending PLAY owns the audio deadline before a debounced pattern save.
+master 4096
+wait 300
+tap SEQ
+tapkey w1
+wait 1900
+press PLAY
+wait 200
+expect store_tries 0
+expect playing 1
+release PLAY
+tap PLAY

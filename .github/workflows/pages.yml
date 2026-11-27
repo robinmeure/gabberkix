@@ -79,6 +79,8 @@ jobs:
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           sh build.sh --web --release "$VERSION"
           python3 base/tools/make_site.py app "build/pkg/gabberkix-$VERSION.fwsc" "$VERSION" build/site
+          cp LICENSES/Detroit-909-MIT.txt build/site/firmware/Detroit-909-MIT.txt
+          test -s build/site/firmware/Detroit-909-MIT.txt
           # the render page: the kick engine as WebAssembly (zig's clang), one file
           ZIG="python3 -m ziglang" PYTHON=python3 sh tools/build_web.sh
           mkdir -p build/site/render

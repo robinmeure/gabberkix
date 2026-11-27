@@ -1,0 +1,17 @@
+# A pending pattern write waits for the crash tail after Stop, not just for the transport.
+master 4096
+wait 300
+tap SEQ
+press SEL
+turn K4 1
+release SEL
+tapkey b9
+tapkey w0
+tap PLAY
+wait 2100
+tap PLAY
+expect store_tries 0
+wait 150
+expect store_tries 0
+wait 1500
+expect pat_saves 1

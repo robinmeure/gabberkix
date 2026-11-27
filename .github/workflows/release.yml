@@ -97,6 +97,8 @@ jobs:
         cp app/build/firmware.json build/release-assets/
         # the packages carry three files of JieLi's AC79 SDK, Apache-2.0
         cp base/LICENSES/Apache-2.0.txt build/release-assets/JieLi-SDK-Apache-2.0.txt
+        cp LICENSES/Detroit-909-MIT.txt build/release-assets/Detroit-909-MIT.txt
+        test -s build/release-assets/Detroit-909-MIT.txt
       test: |
         set -euo pipefail
         pkg=gabberkix

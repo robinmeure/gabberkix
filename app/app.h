@@ -29,8 +29,8 @@ void app_backup_restored(void);
 
 /* the store: the app's objects, the panel calibration (the platform's) and Bluetooth's address and pairing among
  * them, and their flash offsets */
-enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_BLE, OBJ_PRESETS, OBJ_NOBJ };   /* (numbered for good: only ever added) */
-#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u, 0xDA000u}    /* the presets: the data area, below the panel's */
+enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_BLE, OBJ_PRESETS, OBJ_PATTERNS, OBJ_NOBJ };   /* (numbered for good: only ever added) */
+#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u, 0xDA000u, 0xD8000u}    /* the presets: the data area, below the panel's; the patterns below them */
 
 /* the contract: the platform calls these */
 void app_init(void);                     /* boot: the engine and the blank 909 */

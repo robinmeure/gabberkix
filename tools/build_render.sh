@@ -13,3 +13,4 @@ ${CC:-cc} -O2 -ffp-contract=off -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Iapp/k
     tools/chain_test.c app/kick/kick.c -lm -o build/chain_test
 ${CC:-cc} -O2 -ffp-contract=off -std=c99 -Wall -Wextra -Iapp/kick -Ibase/include \
     tools/render_ref.c web/render/gk_render.c app/kick/kick.c -lm -o build/render_ref
+${CC:-cc} -O2 -std=c99 -Wall -Wextra -Iapp/seq tools/seq_test.c app/seq/seq.c -o build/seq_test

@@ -1,0 +1,13 @@
+# A held step keeps the track that was selected when the key went down.
+master 4096
+wait 300
+tap SEQ
+expect seqtrk 0
+expect seqon 4369
+key w0 down
+tapkey b1
+expect seqtrk 1
+key w0 up
+expect seqon 0
+tapkey b0
+expect seqon 4368

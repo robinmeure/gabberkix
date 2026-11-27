@@ -4,8 +4,8 @@ id_prefix = "FM-1_818"         # package identity: dev FM-1_81800, releases FM-1
                                # Free in the hub's catalogue (2026-11-23); claim FM-1_818\d{6} when submitting
 usb_manufacturer = "GABBERKIX"
 usb_product = "GABBERKIX FM-1"
-include = ["kick", "clock"]
-o2 = ["kick/*.c", "clock/*.c"]   # the kick engine and the clock follower, at -O2
+include = ["kick", "clock", "seq", "drums"]
+o2 = ["kick/*.c", "clock/*.c", "seq/*.c", "drums/*.c"]   # the kick engine, the clock follower, the sequencer and the drums, at -O2
 words = "words.tsv"
 ble = true                     # Bluetooth MIDI
 ble_stack = "own"              # fm1-base's own stack: nothing of JieLi's linked (the licence stays GPL-3.0)

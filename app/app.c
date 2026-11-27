@@ -12,7 +12,8 @@
  *   HOME         909 (again: SRC, and back)          EDIT  EQ (again: the next band)
  *   LFO          EQ2 (again: the next band)
  *   FX           D1 (again: D2, and back)                            GLO  POST (again: the other band)
- *   ENV          PNCH (again: P.EQ, and back)                        SEQ  GRP.A (again: its next band)
+ *   ENV          PNCH (again: P.EQ, and back)                        SEQ  the step sequencer (again: back);
+ *                                                                         SEL + SEQ: GRP.A (again: its next band)
  *   OCT-         SUB                                                 OCT+ TOTAL (again: its next band)
  *   REC          PERF (again: ENV, and back); SEL + REC: the connections page (Bluetooth MIDI devices, the USB
  *                port's role, the MIDI channel): SELECT moves its cursor, SAVE connects or lets go, K1 turns the
@@ -26,7 +27,7 @@
  *                kick and the keys -12 .. +12 semitones
  *   MIDI         clock in (USB, TRS, Bluetooth: followed, as FMLarynx and Amenity follow it) and out (PLAY on our
  *                own tempo), Start / Continue / Stop, notes in; everything passed on (THRU)
- *   PLAY         a kick on every beat, or stop
+ *   PLAY         the pattern (at first a kick on every beat), or stop
  *   keys         a kick at that key's pitch: G4 (the middle G) is the root, G3 an octave down, G5 an octave up
  *   MIDI in      note on (any channel, or the one set): a kick at the note's pitch, note 67 (G4) the root, folded
  *                into an octave down or up
@@ -35,6 +36,8 @@
  * scope. The sound is app/kick/kick.c. */
 #include "fastmath.h"
 #include "kick.h"
+#include "seq.h"                         /* the step sequencer's patterns and playhead */
+#include "drums.h"                      /* the sequencer's drums: the Detroit-909 samples, tracks 1..10 */
 #include "gk_clock.h"                    /* MIDI clock in: the delay-locked loop, as FMLarynx's and Amenity's */
 #include "btdev.h"                       /* Bluetooth MIDI devices: the connections page (SEL + REC) */
 
@@ -130,6 +133,7 @@ static volatile int32_t tempo = TEMPO_DEF;
 static volatile uint8_t midi_ch;         /* the notes heard: 0 all channels, 1..16 that one (the connections page) */
 static volatile uint32_t kicks;         /* triggered so far (the host's checks, the screen's beat light) */
 static volatile int32_t last_semis;
+static seq_t seq;                        /* the patterns: the main loop edits them, the audio interrupt plays them */
 
 /* the keys' kicks, from the main loop to the render: a small ring */
 #define KEYQ 8u
@@ -154,12 +158,14 @@ static void cook(void)
 }
 
 /* ---------------------------------------------------------------- audio --- */
-static void trigger(int semis)           /* audio interrupt */
+static void trigger_db(int semis, int db)   /* audio interrupt: a kick, db louder or softer */
 {
-    kick_kit_trigger(&engine, &coefs[coefs_cur], semis);
+    kick_kit_trigger_vel(&engine, &coefs[coefs_cur], semis, db ? fm_db2lin((float)db) : 1.0f);
     last_semis = semis;
     kicks++;
 }
+
+static void trigger(int semis) { trigger_db(semis, 0); }   /* audio interrupt */
 
 static int fold(int semis)               /* into an octave down .. an octave up */
 {
@@ -242,19 +248,99 @@ static uint32_t now24(void)
 #endif
 }
 
-static void on_pulse(int sound)                 /* audio interrupt: a pulse; a kick on beat 1 and every 24th after */
+/* The sequencer steps every SEQ_PPS pulses. A shuffled step is late by a part of a pulse, not a whole one. Queue one
+ * timestamped track mask: simultaneous voices cannot acquire different ordering as entries are removed. */
+enum { TQ = 4 };
+static struct { uint32_t at; uint16_t tracks; int8_t semis, db, acc_db; } tq[TQ];
+static uint8_t tq_n;
+static uint32_t pulse_at;                       /* the frame in the block of the pulse being played */
+static float pulse_frames;                      /* frames in a pulse, at this tempo */
+static volatile uint32_t drum_hits;            /* the drums' hits so far (the host's checks) */
+#ifdef PLAT_HOST
+static int drum_last = -1;
+#endif
+static float drum_mono[APP_BLOCK];              /* the drums, apart from the kick: mixed after its limiter */
+#define DRUM_BUS 0.7f                           /* the drums' level under the kick's, as they join the sum */
+
+static void sound_at(int trk, int semis, int db) /* audio interrupt: track trk now: 0 the kick, 1..10 a drum */
 {
+    if (trk == 0) {
+        trigger_db(semis, db);
+        return;
+    }
+    drums_hit((unsigned)trk - 1u, db ? fm_db2lin((float)db) : 1.0f);
+    drum_hits++;
+#ifdef PLAT_HOST
+    drum_last = trk;
+#endif
+}
+
+static void sound_tracks(uint16_t tracks, int semis, int db, int acc_db)
+{
+    int t;
+    /* Open hat first: a simultaneous closed hat wins. Other simultaneous voices are commutative in the mix. */
+    if (tracks >> 8 & 1u)
+        sound_at(8, semis, acc_db);
+    for (t = 0; t < SEQ_TRACKS; t++)
+        if (t != 8 && (tracks >> t & 1u))
+            sound_at(t, semis, t ? acc_db : db);
+}
+
+static void step_play(const seq_hit_t *h)       /* audio interrupt: a step's sounds, now or a little late */
+{
+    int semis = xpose + h->semis;
+    uint32_t d = h->shuf ? (uint32_t)(pulse_frames * (float)h->shuf * 0.25f + 0.5f) : 0u;
+    if (semis > 24)
+        semis = 24;
+    else if (semis < -24)
+        semis = -24;
+    if (!h->tracks)
+        return;
+    if (d == 0u || tq_n >= TQ) {
+        sound_tracks(h->tracks, semis, h->db, h->acc_db);
+        return;
+    }
+    tq[tq_n].at = pulse_at + d;
+    tq[tq_n].tracks = h->tracks;
+    tq[tq_n].semis = (int8_t)semis;
+    tq[tq_n].db = h->db;
+    tq[tq_n].acc_db = h->acc_db;
+    tq_n++;
+}
+
+static void on_pulse(int sound)                 /* audio interrupt: a pulse; every SEQ_PPS-th a step, beat 1 the first */
+{
+    seq_hit_t h;
     if (!playing)
         return;
     if (beat_first) {
         beat_first = 0;
         pulse_n = 0;
-    } else if (++pulse_n < 24u)
+        seq_start(&seq);
+    } else if (++pulse_n < SEQ_PPS)
         return;
     else
         pulse_n = 0;
-    if (sound)
-        trigger(xpose);
+    seq_step(&seq, &h);                         /* (also on a silent pulse: the position goes on) */
+    if (sound && h.tracks)
+        step_play(&h);
+}
+
+static void on_pulses_silent(uint32_t pulses)
+{
+    unsigned steps;
+    if (!playing || !pulses)
+        return;
+    if (beat_first) {
+        beat_first = 0;
+        pulse_n = 0;
+        seq_start(&seq);
+        seq_skip(&seq, 1);
+        pulses--;
+    }
+    steps = (unsigned)(((uint32_t)pulse_n + pulses) / SEQ_PPS);
+    pulse_n = (uint8_t)(((uint32_t)pulse_n + pulses) % SEQ_PPS);
+    seq_skip(&seq, steps);
 }
 
 static float mono[APP_BLOCK];
@@ -270,10 +356,14 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     int follow;
     uint8_t req;
     if (muted) {                         /* (a resample being rendered) */
+        tq_n = 0;
+        drums_reset();
         for (i = 0; i < 2u * n; i++)
             lr[i] = 0;
         return;
     }
+    for (i = 0; i < n; i++)
+        drum_mono[i] = 0.0f;
     while (keyq_r != keyq_w) {           /* the keys' kicks and MIDI's */
         trigger(keyq[keyq_r % KEYQ]);
         keyq_r++;
@@ -291,8 +381,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         int_run = 0;
         ext_k = 0;
         ext_ran = 0;
-        if (!f.resume)                   /* Start: beat 1 at the first pulse */
+        if (!f.resume) {                 /* Start: beat 1 at the first pulse; no old transport event leaks in */
+            tq_n = 0;
             beat_first = 1;
+        }
         playing = 1;
     }
     if (f.state == CLOCK_STOPPED && was_state != CLOCK_STOPPED && playing)   /* Stop from outside */
@@ -303,6 +395,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         play_req = RQ_NONE;
         if (req == RQ_START) {           /* PLAY: beat 1, on ours unless one comes from outside */
             playing = 1;
+            tq_n = 0;
             ext_ran = 1;                 /* (asked to play: ours plays on if an outside one never comes) */
             beat_first = 1;
             if (!follow) {
@@ -335,49 +428,71 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
     if (int_hold10 && tempo != int_hold_bpm)
         int_hold10 = 0;                  /* the tempo turned meanwhile: that, as asked */
+    if (!playing)
+        tq_n = 0;                        /* (a late kick does not outlive Stop) */
 
-    while (done < n) {                   /* render up to each pulse, play it, render on */
-        uint32_t at = n;
+    while (done < n) {                   /* render up to each pulse and each late kick, play it, render on */
+        uint32_t at = n, cut, inc = 0, j;
+        for (j = 0; j < tq_n;) {         /* the late kicks that are due */
+            if (tq[j].at <= done) {
+                sound_tracks(tq[j].tracks, tq[j].semis, tq[j].db, tq[j].acc_db);
+                tq[j] = tq[--tq_n];
+            } else
+                j++;
+        }
         if (int_run) {
             uint32_t t10 = int_hold10 ? int_hold10 : (uint32_t)tempo * 10u;
-            uint32_t inc = t10 * 24u;
-            uint32_t st = int_acc >= INT_PULSE ? 0u : (INT_PULSE - int_acc + inc - 1u) / inc;
+            uint32_t st;
+            inc = t10 * 24u;
+            st = int_acc >= INT_PULSE ? 0u : (INT_PULSE - int_acc + inc - 1u) / inc;
             if (done + st < n)
                 at = done + st;
-            int_acc += (at - done) * inc;
+            pulse_frames = 1102500.0f / (float)t10;   /* INT_PULSE / inc */
         } else if (playing && f.state == CLOCK_RUNNING && fired < MAX_PULSES) {
             /* pulse ext_k on the loop's line: f.pulse at t0 + t0_frac, then f.per apart */
             float d = (float)(int32_t)(f.t0 - now) + f.t0_frac + (float)(int32_t)(ext_k - f.pulse) * f.per;
             if (d < -(float)LOCK_FAR * f.per) {   /* far behind: skip to the line, the pulses passing silently */
                 uint32_t k = f.pulse + (uint32_t)(int32_t)(((float)(int32_t)(now - f.t0) - f.t0_frac) * f.inv_per);
-                while ((int32_t)(k - ext_k) > 0) {
-                    ext_k++;
-                    on_pulse(0);
-                }
+                uint32_t missed = (uint32_t)(int32_t)(k - ext_k);
+                tq_n = 0;                /* old shuffle deadlines are on the discarded timeline */
+                on_pulses_silent(missed);
+                ext_k = k;
                 continue;
             }
+            pulse_frames = f.per * (1.0f / TICKS_PER_FRAME);
             d *= 1.0f / TICKS_PER_FRAME;  /* in frames from the block's start */
             if (d < (float)n)
                 at = d <= (float)done ? done : (uint32_t)(d + 0.5f);
             if (at > n)
                 at = n;
         }
-        if (at > done) {
-            kick_kit_render(&engine, &coefs[coefs_cur], mono + done, at - done);
-            done = at;
+        cut = at;
+        for (j = 0; j < tq_n; j++)       /* (what comes first: the pulse or a late kick) */
+            if (tq[j].at < cut)
+                cut = tq[j].at;
+        int_acc += (cut - done) * inc;   /* (ours: the pulse, or a late kick before it, is how far we go) */
+        if (cut > done) {
+            kick_kit_render(&engine, &coefs[coefs_cur], mono + done, cut - done);
+            drums_render(drum_mono + done, cut - done);   /* (in the same pieces: a drum starts on its frame) */
+            done = cut;
         }
-        if (at < n) {                    /* a pulse here */
+        if (at < n && at == cut) {       /* a pulse here */
             uint32_t heard = now + (uint32_t)((float)at * TICKS_PER_FRAME);
             if (int_run) {
                 int_acc -= INT_PULSE;
                 clock_out(0xF8u, heard);
             } else
                 ext_k++;
+            pulse_at = at;
             on_pulse(1);
             fired++;
         }
     }
-    kick_master(&lim_env, mono, n);      /* the master: a limiter at -0.3 dBFS, then MASTER's volume */
+    for (i = 0; i < tq_n; i++)           /* (a late kick past this block: due that much sooner in the next) */
+        tq[i].at -= n;
+    for (i = 0; i < n; i++)              /* the kick and drums: limit the complete bus at -0.3 dBFS */
+        mono[i] += drum_mono[i] * DRUM_BUS;
+    kick_master(&lim_env, mono, n);
     {                                    /* the meter's peak, since the screen last read it */
         float pk = meter_peak;
         for (i = 0; i < n; i++)
@@ -449,11 +564,28 @@ void app_tick(void)
 
 void app_panic(void)
 {
+    uint32_t f = plat_lock();
+    struct gk_follow clock;
+    gk_follow_read(&clock);
+    seen_start = clock.start;
     playing = 0;
+    play_req = RQ_NONE;
+    int_run = 0;
+    beat_first = 0;
+    keyq_r = keyq_w;
+    midiq_r = midiq_w;
+    outq_r = outq_w;
+    tq_n = 0;
+    drums_reset();
+#ifdef PLAT_HOST
+    drum_last = -1;
+#endif
     kick_kit_reset(&engine);
+    plat_unlock(f);
 }
 
 /* ------------------------------------------------------------------- UI --- */
+enum { SC_PAGES, SC_LINK, SC_SEQ };      /* what the screen shows: a page, the connections page (SEL + REC), the sequencer (SEQ) */
 static struct {
     char msg[2][24];                     /* a short message over the header */
     uint32_t msg_until;
@@ -469,7 +601,14 @@ static struct {
     uint32_t wave_ms;                    /* the kick's length; 0: longer than the picture's second */
     float spec[SPEC_BINS];               /* the kick's spectrum, dB under its loudest bin */
     int band[KE_N];                      /* the band K2..K4 turn on each EQ page */
-    uint8_t link, link_row;              /* the connections page is up; its cursor */
+    uint8_t screen, link_row;            /* what shows (SC_*); the connections page's cursor */
+    int8_t hold;                         /* the sequencer: the step held (the last pressed of those), -1 none */
+    int8_t hold_track[SEQ_STEPS];        /* the track captured for each held step */
+    uint8_t seq_trk;                     /* the sequencer: the track the white keys edit (a black key picks it) */
+    uint8_t seq_action, seq_dest, seq_action_err; /* bare SAVE: 1 duplicate, 2 restore; refusal persists */
+    uint16_t sd, sd_dirty;               /* the keys held as steps; those a knob turned meanwhile (not toggled on release) */
+    uint32_t seq_cur;                    /* the sequencer's grid: the pattern and variation playing, and whether it plays .. */
+    uint8_t seq_pos, seq_lower, seq_panel; /* .. and the step/grid regions to redraw without repainting the screen */
     uint32_t kick_at;                    /* the last kick heard (its flash, the playhead, the lights) */
     uint8_t kicked, flash_drawn;         /* one has been; the header last drawn in a flash */
     uint32_t lower_at;                   /* the picture last drawn (the playhead: about 30 times a second) */
@@ -488,6 +627,17 @@ static uint32_t strlen_(const char *s)   /* (no libc on the device) */
     while (s[n])
         n++;
     return n;
+}
+
+static void screen_to(int sc)            /* a page, the connections page or the sequencer */
+{
+    ui.screen = (uint8_t)sc;
+    ui.sd = ui.sd_dirty = 0;             /* (a key held across: not a step tapped) */
+    ui.hold = -1;
+    ui.seq_action = 0;
+    ui.seq_action_err = 0;
+    ui.focus = -1;
+    ui.redraw = 1;
 }
 
 static void text_cat(char *d, const char *s)
@@ -682,6 +832,7 @@ typedef struct {
 } settings_t;
 static uint8_t set_dirty;
 static uint32_t set_at;                  /* the last change */
+static uint32_t set_retry_at;
 static uint32_t set_saves;               /* (the host's checks) */
 
 static void settings_load(void)
@@ -700,20 +851,80 @@ static void settings_changed(void)
 {
     set_dirty = 1;
     set_at = plat_ms();
+    set_retry_at = set_at;
+}
+
+static int audio_quiet(uint32_t now)
+{
+    uint32_t f = plat_lock();
+    struct gk_follow clock;
+    gk_follow_read(&clock);
+    int quiet = !playing && play_req == RQ_NONE && keyq_r == keyq_w && midiq_r == midiq_w &&
+                !(clock.state != CLOCK_OFF && clock.start != seen_start) &&
+                tq_n == 0 && !drums_sounding() && !kick_kit_sounding(&engine) &&
+                (!ui.kicked || (uint32_t)(now - ui.kick_at) >= 2000u);
+    plat_unlock(f);
+    return quiet;
 }
 
 static void settings_poll(uint32_t now)
 {
     settings_t s;
-    if (!set_dirty || backup_held || playing || now - set_at < 2000u || (ui.kicked && now - ui.kick_at < 2000u))
+    if (!set_dirty || backup_held || now - set_at < 2000u || (int32_t)(now - set_retry_at) < 0 ||
+        !audio_quiet(now))
         return;
     s.magic = SET_MAGIC;
     s.tempo = (int16_t)tempo;
     s.midi_ch = midi_ch;
     s.pad = 0;
-    if (plat_store_save(OBJ_SETTINGS, &s, sizeof s) == 0)
+    if (plat_store_save(OBJ_SETTINGS, &s, sizeof s) == 0) {
         set_saves++;
-    set_dirty = 0;                       /* (a full pool: not tried again each frame; the next change tries) */
+        set_dirty = 0;
+    } else
+        set_retry_at = now + 1000u;
+}
+
+/* ---- the patterns: the store object OBJ_PATTERNS (seq.h's seq_store_t), saved the same way: 2 s after the last edit,
+ * once it is quiet, so an edit made while playing is kept after Stop. An object of another size or layout, or one
+ * with a value out of range, is not used: the patterns start as new. Not in the backup (that is the presets'). */
+static uint8_t pat_dirty;
+static uint32_t pat_at;                  /* the last edit */
+static uint32_t pat_retry_at;
+static uint8_t pat_failed;
+static uint32_t pat_saves;               /* (the host's checks) */
+
+static void patterns_load(void)
+{
+    seq_init(&seq);
+    if (plat_store_size(OBJ_PATTERNS) == (int)sizeof seq.d &&
+        plat_store_load(OBJ_PATTERNS, &seq.d, sizeof seq.d) == (int)sizeof seq.d && !seq_valid(&seq))
+        seq_init(&seq);
+    pat_dirty = pat_failed = 0;
+}
+
+static void patterns_changed(void)
+{
+    pat_dirty = 1;
+    pat_failed = 0;
+    pat_at = plat_ms();
+    pat_retry_at = pat_at;
+}
+
+static void patterns_poll(uint32_t now)
+{
+    if (!pat_dirty || backup_held || now - pat_at < 2000u || (int32_t)(now - pat_retry_at) < 0 ||
+        !audio_quiet(now))
+        return;
+    if (plat_store_save(OBJ_PATTERNS, &seq.d, sizeof seq.d) == 0) {
+        pat_saves++;
+        pat_dirty = pat_failed = 0;
+        app_say("SAVED", "PATTERN");
+    } else {
+        pat_retry_at = now + 1000u;
+        if (!pat_failed)
+            app_say("SAVE FAILED", "RETRYING");
+        pat_failed = 1;
+    }
 }
 
 /* ---- backup and restore over USB (fm1-base device/backup.c; the render page, web/render, reads the backup too):
@@ -752,6 +963,7 @@ void app_init(void)
     cook();
     presets_load();
     settings_load();                     /* the tempo and the MIDI channel as they were */
+    patterns_load();                     /* and the patterns */
     cook();                              /* (a preset as the punch's source) */
     preset_cur = -1;                     /* a new kick at power-on; the presets wait on their keys */
     preset_edited = 0;
@@ -967,7 +1179,7 @@ static void link_poll(void)                      /* every frame: the scan, what 
 {
     uint32_t sig, now = plat_ms();
     int ev;
-    btdev_page(ui.link);
+    btdev_page(ui.screen == SC_LINK);
     while ((ev = btdev_event()) != BTDEV_NONE)
         app_say("BLUETOOTH", btdev_word(ev));
     switch (plat_usb_host_msg()) {
@@ -983,7 +1195,7 @@ static void link_poll(void)                      /* every frame: the scan, what 
     }
     if (ui.link_row > link_ch_row())
         ui.link_row = (uint8_t)link_ch_row();
-    if (!ui.link)
+    if (ui.screen != SC_LINK)
         return;
     sig = (uint32_t)btdev_count() | (uint32_t)btdev_pick() << 4 | (uint32_t)btdev_busy() << 8 |
           (uint32_t)btdev_ready() << 9 | (uint32_t)plat_ble_connected() << 10 | (uint32_t)plat_usb_host_state() << 11 |
@@ -997,7 +1209,7 @@ static void link_poll(void)                      /* every frame: the scan, what 
 
 static void page_to(int p)
 {
-    ui.link = 0;                         /* (a page: the connections page goes) */
+    screen_to(SC_PAGES);                 /* (a page: the connections page and the sequencer go) */
     if (p != ui.page)
         ui.wave_dirty = 1;               /* (a page with a spectrum: it is made with the picture) */
     ui.page = p;
@@ -1052,23 +1264,254 @@ static void dice_throw(int undo)
     ui.wave_dirty = 1;
 }
 
+/* ---- the sequencer's screen (SEQ): the steps are the white keys, left to right. A step tapped is on or off; held,
+ * K1 turns its pitch, K2 its level and K3 its accent on or off (as a step's locks on a TR). With none held K1 chooses
+ * the pattern, K2 the variation, K3 the shuffle and K4 the accent's size; with SEL held K1 sets the last step, K2
+ * chains A and B, K3 (up) copies the variation over the other, K4 (up) clears it. While playing, a pattern or variation
+ * chosen is taken at the end of the loop. */
+static void seq_name(char *t, int pat, int var)      /* "1A" */
+{
+    t[0] = (char)('1' + pat);
+    t[1] = (char)('A' + var);
+    t[2] = 0;
+}
+
+static void signed_text(int v, const char *unit, char *t)   /* "+3 ST", "-6 DB", "0 DB" */
+{
+    t[0] = 0;
+    if (v)
+        text_cat(t, v > 0 ? "+" : "-");
+    int_text(v < 0 ? -v : v, t + strlen_(t));
+    text_cat(t, " ");
+    text_cat(t, unit);
+}
+
+static int swing_pct(int shuf) { return 50 + (shuf * 25 + 6) / 12; }   /* the odd steps' place in a pair: 50 % straight */
+
+/* the sequencer's tracks, and the black key that picks each (the other 11 keys are the white keys: the steps) */
+static const uint8_t BLACK[SEQ_TRACKS] = PLAT_BLACK_KEYS;
+static const char *const SEQ_TRACK_NAME[SEQ_TRACKS] =
+    {"KICK", "SNARE", "LOW TOM", "MID TOM", "HI TOM", "RIM", "CLAP", "CLOSED HAT", "OPEN HAT", "CRASH", "RIDE"};
+
+static int black_track(uint32_t key)     /* the track of a key: -1 for a white key */
+{
+    int t;
+    for (t = 0; t < SEQ_TRACKS; t++)
+        if (BLACK[t] == key)
+            return t;
+    return -1;
+}
+
+/* the steps on the white keys: a step that is on (up to the last) is lit; the key under the playhead drops to the mid
+ * level (a dip over a step that is on, a glow over one that is off); a key held is lit */
+static void seq_key_lights(uint32_t keys, uint32_t *lit, uint32_t *mid)
+{
+    const seq_var_t *sv = seq_edit(&seq);
+    uint32_t on = 0, head = 0;
+    int s;
+    for (s = 0; s < SEQ_STEPS && s < sv->last; s++)
+        if (sv->on[ui.seq_trk] >> s & 1u)
+            on |= 1u << WHITE[s];
+    if (playing && seq.pos < SEQ_STEPS && seq.cur_pat == seq.sel_pat && seq.cur_var == seq.sel_var)
+        head = 1u << WHITE[seq.pos];
+    *lit = (on & ~head) | keys;
+    *mid = head & ~keys;
+}
+
+static void seq_turn(int kn, int row, int32_t e)     /* K1..K4 (kn 0..3) on the sequencer's screen */
+{
+    char t[16];
+    int v;
+    ui.focus_at = plat_ms();
+    if (ui.seq_action) {
+        ui.focus = kn;
+        if (kn == 0) {
+            ui.seq_action = (uint8_t)(e > 0 ? 2u : 1u);
+            ui.seq_action_err = 0;
+            app_say("PATTERN ACTION", ui.seq_action == 1 ? "DUPLICATE" : "RESTORE 1");
+        } else if (kn == 1 && ui.seq_action == 1) {
+            ui.seq_dest = (uint8_t)((int)ui.seq_dest + (e > 0 ? 1 : -1));
+            if (ui.seq_dest >= SEQ_PATS)
+                ui.seq_dest = (uint8_t)(e > 0 ? 0u : SEQ_PATS - 1u);
+            ui.seq_action_err = 0;
+            seq_name(t, ui.seq_dest, seq.sel_var);
+            app_say("DUPLICATE TO", t);
+        }
+        ui.redraw = 1;
+        return;
+    }
+    if (ui.hold >= 0) {                  /* a step held: its locks */
+        uint32_t s = (uint32_t)ui.hold;
+        if (kn > 2)
+            return;
+        ui.sd_dirty |= (uint16_t)(1u << s);
+        ui.focus = kn;
+        if (kn == 0) {
+            v = seq_tune(&seq, s, (int)e);
+            key_kick(xpose + v);         /* (heard as it is turned) */
+            signed_text(v, "ST", t);
+            app_say("PITCH", t);
+        } else if (kn == 1) {
+            signed_text(seq_level(&seq, s, (int)e), "DB", t);
+            app_say("LEVEL", t);
+        } else {
+            seq_accent(&seq, s, e > 0);
+            app_say("ACCENT", e > 0 ? "ON" : "OFF");
+        }
+        patterns_changed();
+        return;
+    }
+    ui.focus = row * 4 + kn;
+    switch (ui.focus) {
+    case 0:
+        seq_select(&seq, (int)seq.sel_pat + (int)e, seq.sel_var);
+        seq_name(t, seq.sel_pat, seq.sel_var);
+        app_say("PATTERN", t);
+        return;
+    case 1:
+        seq_select(&seq, seq.sel_pat, (int)seq.sel_var + (e > 0 ? 1 : -1));
+        seq_name(t, seq.sel_pat, seq.sel_var);
+        app_say("VARIATION", t);
+        return;
+    case 2:
+        v = seq_shuffle(&seq, (int)e);
+        int_text(swing_pct(v), t);
+        text_cat(t, "%");
+        app_say("SHUFFLE", t);
+        break;
+    case 3:
+        signed_text(seq_accent_db(&seq, (int)e), "DB", t);
+        app_say("ACCENT", t);
+        break;
+    case 4:
+        int_text(seq_last(&seq, (int)e), t);
+        app_say("LAST STEP", t);
+        break;
+    case 5:
+        app_say("CHAIN", seq_chain(&seq, e > 0) ? "ON" : "OFF");
+        break;
+    case 6:
+        if (e <= 0)
+            return;
+        {
+            uint32_t f = plat_lock();
+            seq_copy(&seq);
+            plat_unlock(f);
+        }
+        app_say("COPIED", seq.sel_var ? "B TO A" : "A TO B");
+        break;
+    default:
+        if (e <= 0)
+            return;
+        {
+            uint32_t f = plat_lock();
+            seq_clear(&seq);
+            plat_unlock(f);
+        }
+        seq_name(t, seq.sel_pat, seq.sel_var);
+        app_say("CLEARED", t);
+        break;
+    }
+    patterns_changed();
+}
+
+static void pattern_action(void)
+{
+    if (!ui.seq_action) {
+        ui.seq_action = 1;
+        ui.seq_dest = (uint8_t)((seq.sel_pat + 1u) % SEQ_PATS);
+        ui.seq_action_err = 0;
+        app_say("PATTERN ACTION", "K1 MODE K2 DEST");
+        ui.redraw = 1;
+        return;
+    }
+    if (ui.seq_action == 2) {
+        if (playing && (seq.cur_pat == 0 || seq.sel_pat == 0)) {
+            ui.seq_action_err = 2;
+            app_say("STOP FIRST", "PATTERN 1");
+            return;
+        }
+        {
+            uint32_t f = plat_lock();
+            seq_restore_factory(&seq, 0);
+            seq_select(&seq, 0, 0);
+            plat_unlock(f);
+        }
+        ui.sd = ui.sd_dirty = 0;
+        ui.hold = -1;
+        patterns_changed();
+        app_say("RESTORED", "FACTORY 1");
+    } else {
+        if (ui.seq_dest == seq.sel_pat) {
+            ui.seq_action_err = 1;
+            app_say("CHOOSE DEST", "ANOTHER PAT");
+            return;
+        }
+        if (playing && ui.seq_dest == seq.cur_pat) {
+            ui.seq_action_err = 2;
+            app_say("STOP FIRST", "DEST PLAYING");
+            return;
+        }
+        {
+            uint32_t f = plat_lock();
+            seq_duplicate(&seq, seq.sel_pat, ui.seq_dest);
+            seq_select(&seq, ui.seq_dest, seq.sel_var);
+            plat_unlock(f);
+        }
+        ui.sd = ui.sd_dirty = 0;
+        ui.hold = -1;
+        patterns_changed();
+        seq_name(ui.msg[1], seq.sel_pat, seq.sel_var);
+        app_say("DUPLICATED", ui.msg[1]);
+    }
+    ui.seq_action = 0;
+    ui.seq_action_err = 0;
+    ui.redraw = 1;
+}
+
 static void input(void)
 {
     uint32_t keys = plat_keys(), btn = plat_buttons(), k;
     int32_t e;
     int row = (btn >> B_SEL) & 1u;
-    for (k = 0; k < NKEYS; k++)                  /* key 0 is F3 (MIDI 53) */
+    for (k = 0; k < NKEYS; k++) {                /* key 0 is F3 (MIDI 53) */
+        int slot = white_slot(k);
         if ((keys >> k & 1u) && !(ui.keys >> k & 1u)) {
-            int slot = white_slot(k);
             if (btn >> B_SAVE & 1u) {            /* SAVE + a white key: the kick there; SEL + one: load it */
                 if (slot >= 0)
                     preset_save(slot);
             } else if (btn >> B_SEL & 1u) {
                 if (slot >= 0)
                     preset_load(slot);
+            } else if (ui.screen == SC_SEQ) {    /* the sequencer: a white key is a step, held until it is let go */
+                if (slot >= 0) {
+                    ui.sd |= (uint16_t)(1u << slot);
+                    ui.hold_track[slot] = (int8_t)ui.seq_trk;
+                    ui.hold = (int8_t)slot;
+                    ui.redraw = 1;
+                } else if (black_track(k) >= 0) {   /* a black key: the track the steps are of */
+                    ui.seq_trk = (uint8_t)black_track(k);
+                    app_say(SEQ_TRACK_NAME[ui.seq_trk], "");
+                }
             } else
                 key_kick(53 + (int)k - ROOT_NOTE + xpose);   /* (transposed, as PLAY) */
+        } else if (!(keys >> k & 1u) && (ui.keys >> k & 1u) && slot >= 0 && (ui.sd >> slot & 1u)) {
+            ui.sd &= (uint16_t)~(1u << slot);    /* a step's key let go: it toggles, unless a knob was turned on it */
+            if (!(ui.sd_dirty >> slot & 1u)) {
+                seq_toggle(&seq, (unsigned)ui.hold_track[slot], (unsigned)slot);
+                patterns_changed();
+            }
+            ui.sd_dirty &= (uint16_t)~(1u << slot);
+            if (ui.hold == slot) {               /* the last one still held, if any */
+                int s;
+                ui.hold = -1;
+                for (s = 0; s < SEQ_STEPS; s++)
+                    if (ui.sd >> s & 1u)
+                        ui.hold = (int8_t)s;
+            }
+            ui.redraw = 1;
         }
+    }
     if ((btn >> B_PLAY & 1u) && !(ui.btn >> B_PLAY & 1u)) {
         play_req = playing ? RQ_STOP : RQ_START;   /* (the audio interrupt starts or stops the beat) */
         app_say("PLAY", play_req == RQ_START ? "ON" : "STOP");
@@ -1081,35 +1524,40 @@ static void input(void)
             ui.save_pending = 0;         /* (SAVE + a key: a preset stored) */
         if ((up >> B_SAVE & 1u) && ui.save_pending) {
             ui.save_pending = 0;
-            if (ui.link)
+            if (ui.screen == SC_LINK)
                 link_enter();
+            else if (ui.screen == SC_SEQ)
+                pattern_action();
         }
     }
     if ((btn >> B_ARP & 1u) && !(ui.btn >> B_ARP & 1u))
         dice_throw(row);
     for (k = 0; k < NB; k++)                     /* the page shortcuts */
         if ((btn >> k & 1u) && !(ui.btn >> k & 1u)) {
-            int p = -1;
+            int p = -1, here = ui.screen == SC_PAGES ? ui.page : -1;   /* (the page shown: "again" goes on from it) */
             if (k == B_HOME)                     /* 909; again: SRC, and back */
-                p = ui.page == PG_909 ? PG_SRC : PG_909;
+                p = here == PG_909 ? PG_SRC : PG_909;
             else if (k == B_FX)                  /* D1; again: D2, and back */
-                p = ui.page == PG_D1 ? PG_D2 : PG_D1;
+                p = here == PG_D1 ? PG_D2 : PG_D1;
             else if (k == B_ENV)                 /* PNCH; again: P.EQ, and back */
-                p = ui.page == PG_PUNCH ? PG_PEQ : PG_PUNCH;
+                p = here == PG_PUNCH ? PG_PEQ : PG_PUNCH;
             else if (k == B_REC && (btn >> B_SEL & 1u)) {   /* SEL + REC: the connections page, or back */
-                ui.link = !ui.link;
+                screen_to(ui.screen == SC_LINK ? SC_PAGES : SC_LINK);
                 ui.link_sig = 0;
-                ui.redraw = 1;
-                app_say(ui.link ? "CONNECTIONS" : "PAGE", ui.link ? "" : PAGE_TITLE[ui.page]);
+                app_say(ui.screen == SC_LINK ? "CONNECTIONS" : "PAGE", ui.screen == SC_LINK ? "" : PAGE_TITLE[ui.page]);
                 ui.msg_until = 0;
             } else if (k == B_REC)               /* PERF; again: ENV, and back */
-                p = ui.page == PG_PERF ? PG_ENV : PG_PERF;
+                p = here == PG_PERF ? PG_ENV : PG_PERF;
             else if (k == B_OCTDN)
                 p = PG_SUB;
-            else if (k == B_EDIT || k == B_LFO || k == B_GLO || k == B_SEQ || k == B_OCTUP) {   /* an EQ page; */
+            else if (k == B_SEQ && !(btn >> B_SEL & 1u)) {   /* SEQ: the sequencer, or back to the page */
+                screen_to(ui.screen == SC_SEQ ? SC_PAGES : SC_SEQ);
+                app_say(ui.screen == SC_SEQ ? "SEQUENCER" : "PAGE", ui.screen == SC_SEQ ? "" : PAGE_TITLE[ui.page]);
+                ui.msg_until = 0;
+            } else if (k == B_EDIT || k == B_LFO || k == B_GLO || k == B_SEQ || k == B_OCTUP) {   /* an EQ page; */
                 int to = k == B_EDIT ? PG_EQ : k == B_LFO ? PG_EQ2 : k == B_GLO ? PG_POST   /* again: next band */
-                         : k == B_SEQ ? PG_A : PG_TOT;
-                if (ui.page == to)
+                         : k == B_SEQ ? PG_A : PG_TOT;                                      /* (SEL + SEQ: GRP.A) */
+                if (here == to)
                     band_to(*band_of_page() + 1);
                 else
                     p = to;
@@ -1120,7 +1568,7 @@ static void input(void)
     for (k = 0; k < NE; k++) {
         if ((e = plat_enc((int)k)) == 0)
             continue;
-        if (k == EN_SELECT && ui.link) { /* the connections page: its cursor */
+        if (k == EN_SELECT && ui.screen == SC_LINK) {   /* the connections page: its cursor */
             int r = (int)ui.link_row + (e > 0 ? 1 : -1), last = link_ch_row();
             ui.link_row = (uint8_t)(r < 0 ? 0 : r > last ? last : r);
             if (ui.link_row < link_usb_row() && !btdev_busy() && btdev_count())
@@ -1141,8 +1589,10 @@ static void input(void)
             int_text(xpose < 0 ? -xpose : xpose, t + 1);
             text_cat(t, "ST");
             app_say("TRANSPOSE", t);
-        } else if (k == EN_K1 && ui.link && ui.link_row == link_ch_row()) {
+        } else if (k == EN_K1 && ui.screen == SC_LINK && ui.link_row == link_ch_row()) {
             link_ch_turn(e);
+        } else if (ui.screen == SC_SEQ && k >= EN_K1 && k <= EN_K4) {   /* the sequencer's knobs */
+            seq_turn((int)(k - EN_K1), row, e);
         } else if (k >= EN_K1 && k <= EN_K4) {
             param_turn(row * 4 + (int)(k - EN_K1), e);
         }
@@ -1154,10 +1604,10 @@ static void input(void)
     {
         uint32_t now_l = plat_ms(), blink = ui.kicked && now_l - ui.kick_at < 90u;   /* a kick: 90 ms lit */
         uint32_t lit = (playing && blink ? 1u << B_PLAY : 0u) | (btn & (1u << B_SEL | 1u << B_SAVE)) |
-                       1u << PAGES[ui.page].button;
-        if (blink)                       /* the key PLAY's kick is on (the middle G, transposed) */
+                       1u << (ui.screen == SC_SEQ ? B_SEQ : PAGES[ui.page].button);
+        if (blink && ui.screen != SC_SEQ)   /* the key PLAY's kick is on (the middle G, transposed) */
             keys |= 1u << (14 + xpose);
-        if (btn & (1u << B_SEL | 1u << B_SAVE)) {   /* SEL or SAVE held: the presets on the white keys */
+        if (ui.screen != SC_SEQ && (btn & (1u << B_SEL | 1u << B_SAVE))) {   /* SEL or SAVE: preset keys */
             uint32_t dim = 0, bright = 0;
             int s2;
             for (s2 = 0; s2 < NPRESETS; s2++)
@@ -1167,6 +1617,11 @@ static void input(void)
                 bright = 1u << WHITE[preset_cur];
             plat_lights(lit, bright, 0, 0, 1);
             plat_lights_mid(0, dim & ~bright);   /* the mid level (~12 % of lit): the glow's is too faint to see */
+        } else if (ui.screen == SC_SEQ) {        /* the steps, on the keys */
+            uint32_t sl, sm;
+            seq_key_lights(keys, &sl, &sm);
+            plat_lights(lit, sl | 1u << BLACK[ui.seq_trk], 0, 0, 1);   /* (the selected track's black key lit) */
+            plat_lights_mid(0, sm);
         } else {
             plat_glow(1);
             plat_leds(lit, keys);
@@ -1377,12 +1832,20 @@ static uint16_t mix565(uint16_t a, uint16_t b, float f)   /* a to b by f (0..1) 
     int32_t bl = ba + (int32_t)((float)(bb - ba) * f);
     return (uint16_t)(r << 11 | g << 5 | bl);
 }
-static uint16_t flash_bg(uint32_t now)   /* the header's ground: the page's colour at a kick, fading to black */
+#define SEQ_AMB RGB(255, 100, 30)        /* the sequencer's screen has its own colours, as a page has */
+#define SEQ_HI RGB(255, 170, 100)
+static uint16_t screen_hi(void) { return ui.screen == SC_SEQ ? SEQ_HI : PAGES[ui.page].hi; }
+static void colours_set(void)
+{
+    C_AMB = ui.screen == SC_SEQ ? SEQ_AMB : PAGES[ui.page].amb;
+    C_HI = screen_hi();
+}
+static uint16_t flash_bg(uint32_t now)   /* the header's ground: the screen's colour at a kick, fading to black */
 {
     uint32_t dt = now - ui.kick_at;
     if (!ui.kicked || dt >= FLASH_MS)
         return C_BLACK;
-    return mix565(C_BLACK, PAGES[ui.page].hi, 0.45f * (float)(FLASH_MS - dt) / (float)FLASH_MS);
+    return mix565(C_BLACK, screen_hi(), 0.45f * (float)(FLASH_MS - dt) / (float)FLASH_MS);
 }
 static void playhead_draw(uint32_t now)  /* the 909 and ENV pictures: a line where the kick is, as it plays */
 {
@@ -1398,11 +1861,33 @@ static void draw_header(uint32_t now)
     (void)pg;
     /* the header: the name, the tempo and a light for each kick; or a message for a moment */
     cv_begin(240, 30, flash_bg(now));
-    if (now < ui.msg_until) {
+    if (ui.screen == SC_SEQ && ui.seq_action) {
+        t[0] = 0;
+        if (ui.seq_action_err == 1)
+            text_cat(t, "CHOOSE DESTINATION");
+        else if (ui.seq_action_err == 2)
+            text_cat(t, "STOP BEFORE SAVE");
+        else if (ui.seq_action == 2)
+            text_cat(t, "RESTORE FACTORY 1");
+        else {
+            text_cat(t, "DUP ");
+            seq_name(t + strlen_(t), seq.sel_pat, seq.sel_var);
+            text_cat(t, " > ");
+            seq_name(t + strlen_(t), ui.seq_dest, seq.sel_var);
+        }
+        cv_text(8, 5, &FONT_B, t, C_HI);
+        cv_text(232 - text_w(&FONT_XS, "SAVE CONFIRMS"), 11, &FONT_XS,
+                ui.seq_action_err ? "CHANGE ACTION" : "SAVE CONFIRMS", C_WHITE);
+    } else if (now < ui.msg_until) {
         int32_t x = cv_text(8, 5, &FONT_B, ui.msg[0], C_WHITE);
         cv_text(x + 8, 5, &FONT_B, ui.msg[1], C_HI);
+    } else if (ui.screen == SC_SEQ && pat_dirty) {
+        cv_text(8, 5, &FONT_B, pat_failed ? "SAVE FAILED" : "SAVE PENDING", pat_failed ? C_AMB : C_HI);
+        cv_text(232 - text_w(&FONT_XS, "STOP TO SAVE"), 11, &FONT_XS, playing ? "STOP TO SAVE" :
+                pat_failed ? "RETRYING" : "WAITING QUIET", C_GRAY);
     } else {
-        int32_t x = cv_text(8, 5, &FONT_B, ui.link ? "CONNECTIONS" : PAGE_TITLE[ui.page], C_WHITE);   /* where we are */
+        int32_t x = cv_text(8, 5, &FONT_B, ui.screen == SC_LINK ? "CONNECTIONS" : ui.screen == SC_SEQ ? "SEQUENCER" :
+                            PAGE_TITLE[ui.page], C_WHITE);   /* where we are */
         (void)x;
         if (clock_ext) {                 /* an outside clock leads: its tempo, to 0.1 BPM */
             t[0] = 0;
@@ -1424,14 +1909,150 @@ static void draw_header(uint32_t now)
     cv_blit(0, 0);
 }
 
+/* ---- the sequencer's screen: its eight tiles (the knobs), and below them the sixteen steps */
+static void tile_draw(int32_t x, int32_t y, int lit, int focus, const char *name, const char *val)
+{
+    cv_rect(x, y, 56, 31, focus ? C_AMB : lit ? C_LINE : C_BLACK);
+    cv_text(x + 4, y + 2, &FONT_XS, name, focus ? C_BLACK : lit ? C_GRAY : C_DIM);
+    cv_text(x + 4, y + 15, &FONT_XS, val, focus ? C_BLACK : lit ? C_HI : C_DIM);
+}
+
+static void seq_panel_draw(uint32_t now)
+{
+    static const char *const NAME[8] = {"PATTERN", "VAR", "SHUFFLE", "ACCENT", "LAST", "CHAIN", "COPY", "CLEAR"};
+    static const char *const HELD[3] = {"PITCH", "LEVEL", "ACCENT"};
+    const seq_pat_t *p = seq_pattern(&seq);
+    const seq_var_t *sv = seq_edit(&seq);
+    int row = (ui.btn >> B_SEL) & 1u, held = ui.hold >= 0, i;
+    char t[24], v[12];
+    int32_t x;
+    cv_begin(240, 90, C_BLACK);
+    cv_rect(0, 0, 240, 1, C_LINE);
+    x = cv_text(4, 4, &FONT_XS, "PATTERN", C_DIM);
+    seq_name(t, seq.sel_pat, seq.sel_var);
+    x = cv_text(x + 4, 4, &FONT_XS, t, C_HI);
+    cv_rect(3, 16, x - 3, 2, C_HI);
+    if (playing && seq.pos != SEQ_NONE) {   /* what plays, and what comes at the end of the loop */
+        int pat = seq.cur_pat != seq.sel_pat, var = !seq.d.pat[seq.cur_pat].chain && seq.cur_var != seq.sel_var;
+        seq_name(t, seq.cur_pat, seq.cur_var);
+        if (pat || var) {
+            text_cat(t, " > ");
+            seq_name(t + strlen_(t), seq.sel_pat, seq.d.pat[seq.sel_pat].chain ? 0 : seq.sel_var);
+        }
+        cv_text(232 - text_w(&FONT_XS, t), 4, &FONT_XS, t, pat || var ? C_AMB : C_GRAY);
+    }
+    for (i = 0; i < 8; i++) {
+        int lit = held ? i < 4 : i / 4 == row, focus = ui.focus == i && now - ui.focus_at < 1500u;
+        const char *name = NAME[i];
+        v[0] = 0;
+        if (held && i < 4) {
+            if (i == 3)
+                continue;
+            name = HELD[i];
+            if (i == 0)
+                signed_text(sv->tune[ui.hold], "ST", v);
+            else if (i == 1)
+                signed_text(sv->lvl[ui.hold], "DB", v);
+            else
+                text_cat(v, sv->acc >> ui.hold & 1u ? "ON" : "OFF");
+        } else if (i == 0) {
+            seq_name(v, seq.sel_pat, seq.sel_var);
+        } else if (i == 1) {
+            v[0] = (char)('A' + seq.sel_var);
+            v[1] = 0;
+        } else if (i == 2) {
+            int_text(swing_pct(p->shuffle), v);
+            text_cat(v, "%");
+        } else if (i == 3) {
+            signed_text(p->accent, "DB", v);
+        } else if (i == 4) {
+            int_text(sv->last, v);
+        } else if (i == 5) {
+            text_cat(v, p->chain ? "ON" : "OFF");
+        } else if (i == 6) {
+            text_cat(v, seq.sel_var ? "B>A" : "A>B");
+        } else {
+            seq_name(v, seq.sel_pat, seq.sel_var);
+        }
+        tile_draw(4 + (i % 4) * 59, 20 + (i / 4) * 34, lit, focus, name, v);
+    }
+    cv_blit(0, 30);
+}
+
+/* the steps are on the white keys (seq_key_lights); this strip shows what a key cannot: each step's level (amber with its
+ * accent) and its pitch. It is a short band, and what is below it is free */
+#define STEP_BASE 28                     /* the steps' bars stand on this line of the lower band */
+#define SEQ_LOW_H 66                     /* the band's height, of the lower area's WAVE_H + 37 */
+#define STEP_INFO (STEP_BASE + 26)       /* the line of text under the bars */
+static void seq_lower_draw(void)
+{
+    const seq_pat_t *p = seq_pattern(&seq);
+    const seq_var_t *sv = seq_edit(&seq);
+    int here = playing && seq.pos < SEQ_STEPS && seq.cur_pat == seq.sel_pat && seq.cur_var == seq.sel_var, i;
+    char t[24], u[12];
+    int32_t x;
+    cv_begin(240, SEQ_LOW_H, C_BLACK);
+    cv_rect(0, 0, 240, 1, C_LINE);
+    for (i = 0; i < SEQ_STEPS; i++) {
+        int32_t sx = i * 15;
+        int on = sv->on[ui.seq_trk] >> i & 1u, acc = sv->acc >> i & 1u, held = ui.hold == i;
+        if (held)
+            cv_rect(sx, 3, 14, STEP_BASE - 2, C_LINE);
+        if (i >= sv->last) {             /* past the last step: not played */
+            cv_rect(sx, STEP_BASE - 1, 14, 1, C_LINE);
+        } else if (!on) {
+            cv_rect(sx, STEP_BASE - 3, 14, 3, held ? C_DIM : C_LINE);
+        } else {
+            int32_t db = clamp(sv->lvl[i] + (acc ? p->accent : 0), SEQ_LVL_MIN, SEQ_ACC_MAX);
+            int32_t h = 4 + (db - SEQ_LVL_MIN) * 20 / (SEQ_ACC_MAX - SEQ_LVL_MIN);
+            cv_rect(sx, STEP_BASE - h, 14, h, acc ? C_AMB : C_HI);
+            if (sv->tune[i])             /* a pitch of its own: a dot, higher for higher */
+                cv_rect(sx + 5, 5 + (SEQ_TUNE_MAX - sv->tune[i]) * 17 / (2 * SEQ_TUNE_MAX), 4, 3, C_WHITE);
+        }
+        if (here && seq.pos == i)
+            cv_rect(sx, STEP_BASE + 3, 14, 3, C_WHITE);
+        if ((i & 3) == 0) {              /* the beats' numbers */
+            int_text(i / 4 * 4 + 1, t);
+            cv_text(sx, STEP_BASE + 9, &FONT_XS, t, C_GRAY);
+        }
+    }
+    if (ui.hold >= 0) {                  /* the step held: what it holds */
+        int s = ui.hold;
+        t[0] = 0;
+        text_cat(t, "STEP ");
+        int_text(s + 1, t + 5);
+        x = cv_text(8, STEP_INFO, &FONT_XS, t, C_HI);
+        signed_text(sv->tune[s], "ST", u);
+        x = cv_text(x + 12, STEP_INFO, &FONT_XS, u, C_GRAY);
+        signed_text(sv->lvl[s], "DB", u);
+        x = cv_text(x + 8, STEP_INFO, &FONT_XS, u, C_GRAY);
+        if (sv->acc >> s & 1u)
+            cv_text(x + 8, STEP_INFO, &FONT_XS, "ACCENT", C_AMB);
+    } else {
+        note_text(xpose, t);             /* the track, and the root a step's pitch is from, and the kick's preset */
+        cv_text(8, STEP_INFO, &FONT_XS, SEQ_TRACK_NAME[ui.seq_trk], C_AMB);
+        cv_text(88, STEP_INFO, &FONT_XS, "ROOT", C_GRAY);
+        cv_text(124, STEP_INFO, &FONT_XS, t, C_HI);
+        if (preset_cur >= 0) {
+            t[0] = 0;
+            text_cat(t, "PRESET ");
+            int_text(preset_cur + 1, t + 7);
+            cv_text(232 - text_w(&FONT_XS, t), STEP_INFO, &FONT_XS, t, preset_edited ? C_GRAY : C_HI);
+        }
+    }
+    cv_blit(0, 120);
+}
+
 static void draw_panel(uint32_t now)
 {
     char t[24];
     uint32_t i;
     int row = (ui.btn >> B_SEL) & 1u;
     /* the page and its parameters: two rows of four, the row the knobs turn lit (or the connections page) */
-    if (ui.link)
+    if (ui.screen == SC_LINK)
         link_draw();
+    else if (ui.screen == SC_SEQ)
+        seq_panel_draw(now);
     else {
     cv_begin(240, 90, C_BLACK);
     cv_rect(0, 0, 240, 1, C_LINE);
@@ -1482,13 +2103,21 @@ static void draw_panel(uint32_t now)
     }
 }
 
-static void draw_lower(uint32_t now)
+static void draw_lower(uint32_t now, int full)
 {
     char t[24];
     uint32_t i;
     int row = (ui.btn >> B_SEL) & 1u;
     const page_t *pg = &PAGES[ui.page];
     (void)row;
+    if (ui.screen == SC_SEQ) {
+        if (full) {                      /* the band is short: what was below it (another screen's) goes black, once */
+            cv_begin(240, WAVE_H + 37 - SEQ_LOW_H, C_BLACK);
+            cv_blit(0, 120 + SEQ_LOW_H);
+        }
+        seq_lower_draw();
+        return;
+    }
     /* the kick (its first second, its spectrum) or the filters' curve; and its pitch */
     cv_begin(240, WAVE_H + 37, C_BLACK);   /* (the meter under it: its own 3 rows) */
     cv_rect(0, 0, 240, 1, C_LINE);
@@ -1620,7 +2249,7 @@ static void draw_meter(int32_t w)
 {
     cv_begin(240, 3, C_BLACK);
     if (w > 0)
-        cv_rect(0, 0, w, 3, PAGES[ui.page].hi);
+        cv_rect(0, 0, w, 3, screen_hi());
     cv_blit(0, 237);
     ui.meter_w = w;
 }
@@ -1641,12 +2270,10 @@ static int32_t meter_width(uint32_t now)
 static void draw(void)
 {
     uint32_t now = plat_ms();
-    const page_t *pg = &PAGES[ui.page];
-    C_AMB = pg->amb;                     /* the page's colours */
-    C_HI = pg->hi;
+    colours_set();                       /* the page's colours */
     draw_header(now);
     draw_panel(now);
-    draw_lower(now);
+    draw_lower(now, 1);
     draw_meter(ui.meter_w);
 }
 
@@ -1692,6 +2319,7 @@ void app_ui_init(void)
     lcd_fill(0, 0, 240, 240, C_BLACK);
     ui.page = PG_909;                    /* the 909 first (SRC is before it, for a resample) */
     ui.focus = -1;
+    ui.hold = -1;
     ui.wave_dirty = 1;
     ui.redraw = 1;
 }
@@ -1729,12 +2357,18 @@ static void resample_check(uint32_t now)
 
 void app_frame(void)
 {
-    uint32_t now = plat_ms();
+    uint32_t now;
     input();
+    now = plat_ms();
+    if (ui.seq_action_err == 2 && !playing) {
+        ui.seq_action_err = 0;
+        ui.redraw = 1;
+    }
     speak();
     resample_check(now);
     link_poll();
     settings_poll(now);
+    patterns_poll(now);
     if (ui.wave_dirty && now - ui.wave_at >= 80u) {
         ui.wave_dirty = 0;
         ui.wave_at = now;
@@ -1754,6 +2388,19 @@ void app_frame(void)
         ui.kick_at = now;
         ui.kicked = 1;
     }
+    if (ui.screen == SC_SEQ) {           /* the sequencer: what plays is shown (the tiles); the playhead (the steps) */
+        uint32_t cur = (uint32_t)seq.cur_pat | (uint32_t)seq.cur_var << 4 |
+                       (uint32_t)(playing && seq.pos != SEQ_NONE) << 8;
+        if (cur != ui.seq_cur) {
+            ui.seq_cur = cur;
+            ui.seq_panel = 1;
+            ui.seq_lower = 1;
+        }
+        if (seq.pos != ui.seq_pos) {
+            ui.seq_pos = seq.pos;
+            ui.seq_lower = 1;
+        }
+    }
     if (ui.redraw) {
         ui.redraw = 0;
         draw();
@@ -1763,18 +2410,24 @@ void app_frame(void)
         const page_t *pg = &PAGES[ui.page];
         int flash = ui.kicked && now - ui.kick_at < FLASH_MS;
         int32_t w = meter_width(now);
-        C_AMB = pg->amb;
-        C_HI = pg->hi;
+        colours_set();
         if (flash || ui.flash_drawn) {   /* the header while it flashes, and once more after */
             draw_header(now);
             ui.flash_drawn = (uint8_t)flash;
         }
-        if ((pg->view == V_WAVE || pg->view == V_ENV) && !ui.link && ui.kicked &&
+        if ((pg->view == V_WAVE || pg->view == V_ENV) && ui.screen == SC_PAGES && ui.kicked &&
             now - ui.kick_at < PLAYHEAD_MS + 60u && now - ui.lower_at >= 33u) {   /* the playhead, 30 a second */
-            draw_lower(now);
+            draw_lower(now, 0);
+            ui.lower_at = now;
+        } else if (ui.screen == SC_SEQ && ui.seq_panel) {
+            ui.seq_panel = 0;
+            seq_panel_draw(now);
+        } else if (ui.screen == SC_SEQ && ui.seq_lower) {   /* the playhead moved */
+            ui.seq_lower = 0;
+            draw_lower(now, 0);
             ui.lower_at = now;
         } else if (now - ui.kick_at < 60u && now - ui.lower_at >= 33u) {   /* (the last kick's pitch, below) */
-            draw_lower(now);
+            draw_lower(now, 0);
             ui.lower_at = now;
         }
         if (w != ui.meter_w)
@@ -1788,6 +2441,10 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
     (void)a, (void)b, (void)c, (void)d;
     if (!strcmp(cmd, "splash")) {
         app_splash();
+        return 1;
+    }
+    if (!strcmp(cmd, "panic")) {
+        app_panic();
         return 1;
     }
     return 0;
@@ -1804,7 +2461,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "set_saves"))
         *got = (int)set_saves;
     else if (!strcmp(what, "link"))      /* the connections page is up */
-        *got = ui.link;
+        *got = ui.screen == SC_LINK;
     else if (!strcmp(what, "xpose"))
         *got = xpose;
     else if (!strcmp(what, "clocks_out"))   /* clock pulses sent; an outside clock followed */
@@ -1839,6 +2496,65 @@ int app_expect(const char *what, int *got)
         *got = ui.band[KE_POST] + 1;
     else if (what[0] == 'p' && what[1] >= '0' && what[1] <= '9')
         *got = params.v[atoi(what + 1) % KP_COUNT];
+    else if (!strcmp(what, "screen"))    /* 0 pages, 1 connections, 2 the sequencer */
+        *got = ui.screen;
+    else if (!strcmp(what, "seqpos"))    /* the playhead (-1 none), what plays and what is chosen: pattern, variation */
+        *got = seq.pos == SEQ_NONE ? -1 : seq.pos;
+    else if (!strcmp(what, "seqpat"))
+        *got = seq.cur_pat;
+    else if (!strcmp(what, "seqvar"))
+        *got = seq.cur_var;
+    else if (!strcmp(what, "selpat"))
+        *got = seq.sel_pat;
+    else if (!strcmp(what, "selvar"))
+        *got = seq.sel_var;
+    else if (!strcmp(what, "seqon"))     /* the selected track's steps (a bit each), the accents, the last */
+        *got = seq_edit(&seq)->on[ui.seq_trk];
+    else if (!strcmp(what, "seqtrk"))
+        *got = ui.seq_trk;
+    else if (!strcmp(what, "drums"))     /* the drums' hits so far */
+        *got = (int)drum_hits;
+    else if (!strcmp(what, "drumlast"))
+        *got = drum_last;
+    else if (!strcmp(what, "drumsound"))
+        *got = drums_sounding();
+    else if (!strcmp(what, "seqacc"))
+        *got = seq_edit(&seq)->acc;
+    else if (!strcmp(what, "seqlast"))
+        *got = seq_edit(&seq)->last;
+    else if (!strcmp(what, "seqshuf"))   /* the chosen pattern: shuffle, accent size, chain */
+        *got = seq_pattern(&seq)->shuffle;
+    else if (!strcmp(what, "seqaccdb"))
+        *got = seq_pattern(&seq)->accent;
+    else if (!strcmp(what, "seqchain"))
+        *got = seq_pattern(&seq)->chain;
+    else if (!strcmp(what, "seqlit") || !strcmp(what, "seqmid")) {   /* the steps whose keys are lit, or at the mid level */
+        uint32_t sl, sm, m;
+        int s;
+        seq_key_lights(ui.keys, &sl, &sm);
+        m = what[3] == 'l' ? sl : sm;
+        for (s = 0, *got = 0; s < SEQ_STEPS; s++)
+            *got |= (int)(m >> WHITE[s] & 1u) << s;
+    } else if (!strcmp(what, "seqhold"))   /* the step held, -1 none; the patterns saved so far */
+        *got = ui.hold;
+    else if (!strcmp(what, "pat_saves"))
+        *got = (int)pat_saves;
+    else if (!strcmp(what, "patdirty"))
+        *got = pat_dirty;
+    else if (!strcmp(what, "patfailed"))
+        *got = pat_failed;
+    else if (!strcmp(what, "seqaction"))
+        *got = ui.seq_action;
+    else if (!strcmp(what, "seqactionerr"))
+        *got = ui.seq_action_err;
+    else if (!strcmp(what, "savepending"))
+        *got = ui.save_pending;
+    else if (!strcmp(what, "seqdest"))
+        *got = ui.seq_dest;
+    else if (!strncmp(what, "stune", 5))   /* a step's pitch and level (stune3: step 4) */
+        *got = seq_edit(&seq)->tune[atoi(what + 5) & 15];
+    else if (!strncmp(what, "slvl", 4))
+        *got = seq_edit(&seq)->lvl[atoi(what + 4) & 15];
     else
         return 0;
     return 1;
